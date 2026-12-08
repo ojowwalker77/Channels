@@ -9,12 +9,13 @@ import { holdSeat, releaseSeat, SEAT_TOKEN, type HoldChange } from "../hold.ts";
 import { selfArgv } from "../hooks/self.ts";
 import { SESSION_MARKERS } from "../loop/login-argv.ts";
 import { word } from "../up/launch.ts";
-import { briefText, nudge, RESTARTED, type Seen } from "./brief.ts";
+import { BLOCKED, briefText, kiwiDenied, nudge, RESTARTED, type Seen } from "./brief.ts";
 import type { AgentEvent, AgentProvider, AgentSession } from "./session.ts";
 import { noteSession, sessionOf } from "./registry.ts";
 import { startAgent } from "./start.ts";
 
 const POLL_MS = 2_000;
+const HARNESS_NAMES: Record<AgentProvider, string> = { claude: "Claude Code", codex: "Codex", gemini: "Gemini CLI" };
 const QUICK_END_MS = 30_000;
 const BACKOFF_MS = 5_000;
 const BACKOFF_MAX_MS = 5 * 60_000;
@@ -95,6 +96,7 @@ interface Live {
   busy: boolean;
   exited: boolean;
   session?: string;
+  blocked?: boolean;
 }
 
 function watch(agent: AgentSession, live: Live, seat: HeadlessSeat): void {
@@ -109,7 +111,10 @@ function watch(agent: AgentSession, live: Live, seat: HeadlessSeat): void {
           // The list of runners can't be written now: a restart then starts a fresh session.
         }
       }
-      if (e.type === "turn-end") live.busy = false;
+      if (e.type === "turn-end") {
+        if (e.denied && kiwiDenied(e.denied)) live.blocked = true;
+        live.busy = false;
+      }
       if (e.type === "exit") live.exited = true;
     }
     live.exited = true;
@@ -136,6 +141,7 @@ const serve = (seat: HeadlessSeat, stop: { asked: boolean }): Effect.Effect<void
     const env = agentEnv(process.env, seat, shim);
     let resume: string | undefined = sessionOf(seat.alias, seat.me);
     let quickEnds = 0;
+    let told = false;
     if (resume) yield* say(`resuming session ${resume}`);
     while (!stop.asked) {
       const s = yield* openSession(seat.alias, seat.cfg, seat.me);
@@ -162,6 +168,11 @@ const serve = (seat: HeadlessSeat, stop: { asked: boolean }): Effect.Effect<void
         yield* Effect.sleep(POLL_MS);
         if (live.busy || live.exited) continue;
         yield* hold(seat);
+        if (live.blocked && !told) {
+          told = true;
+          yield* say(`${seat.provider} can't run kiwi here: telling the people in ${seat.alias}`);
+          yield* s.escalate(BLOCKED(HARNESS_NAMES[seat.provider])).pipe(Effect.ignoreCause);
+        }
         seen = yield* look(s);
         if (seen.forMe !== heard) yield* say(`${seen.forMe} unread for ${seat.me}`);
         heard = seen.forMe;

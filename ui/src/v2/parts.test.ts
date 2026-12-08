@@ -58,6 +58,10 @@ describe("the main chat is the user and the coordinator, nobody else", () => {
     expect([{ from: "jow" }, { from: "atlas" }, { from: "win" }, { from: "win", system: true }].map(keeps)).toEqual([true, true, false, true])
   })
 
+  test("an agent's question for a person still shows, so it can be answered", () => {
+    expect(mainChatKeeps({ lead: "atlas", people })({ from: "win", ask: "q1" })).toBe(true)
+  })
+
   test("with no coordinator yet, everything shows", () => {
     expect(mainChatKeeps({ people })({ from: "win" })).toBe(true)
   })

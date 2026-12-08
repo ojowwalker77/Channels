@@ -21,6 +21,7 @@ import { useAct } from "~/nav"
 import { nickname } from "~/names"
 import { viewImage } from "~/chat/image-view"
 import { earlierAnswer, oneLine } from "~/chat/earlier"
+import { optionLetter, withoutLetter } from "~/chat/option-letter"
 
 type Handoff = NonNullable<QuestionAsk["handoff"]>
 
@@ -148,8 +149,8 @@ export default function QuestionCard({ channel, ask, joined = false }: { channel
             {ask.options.map((o, i) => (
               <li key={wordsRaw(o)}>
                 <button type="button" className="ask-option" onClick={() => actions.answerQuestion(channel.code, ask.id, wordsRaw(o))}>
-                  <span className="ask-letter">{String.fromCharCode(65 + i)}</span>
-                  {wordsPlain(o, channel.nicknames)}
+                  <span className="ask-letter">{optionLetter(i)}</span>
+                  {withoutLetter(wordsPlain(o, channel.nicknames), i)}
                 </button>
                 <InlineLinks text={wordsRaw(o)} channel={channel} before={Number(ask.id)} />
               </li>

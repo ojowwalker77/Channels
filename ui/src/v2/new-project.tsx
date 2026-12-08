@@ -117,6 +117,7 @@ export function NewProjectSheet() {
     setBusy(true)
     try {
       const code = await actions.newChannel(title)
+      actions.setMainLeadOnly(code, true)
       void startOn(actions, code, pick)
       go({ to: "channel", code })
     } catch (err) {

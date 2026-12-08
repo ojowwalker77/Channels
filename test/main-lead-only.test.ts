@@ -3,6 +3,7 @@ import { generateIdentity, sign, verify, type Identity } from "@kiwi/core/identi
 import { wellFormed, type Event, type Message, type Payload } from "@kiwi/core/protocol.ts";
 import { fold, MAIN_LEAD_ONLY, type Roster } from "@kiwi/core/state.ts";
 import { describeEvent } from "@kiwi/core/format.ts";
+import { wants } from "../src/agent/wants.ts";
 
 const ids: Record<string, Identity> = {};
 let seq = 0;
@@ -78,5 +79,31 @@ describe("the main chat kept to the coordinator and people", () => {
     expect(fold(log, roster).mainLeadOnly).toBe(false);
     expect(refused(log, agent)).toBeUndefined();
     expect(refused(log, tried)).toContain("only the owner");
+  });
+});
+
+describe("who hears a person in a main chat kept to the coordinator", () => {
+  test("on: a person's plain message wakes the coordinator, not the other agents", async () => {
+    const switched = await on();
+    const asked = await put("jon", { body: "what's on main now?", kind: "ask" });
+    const state = fold([switched, asked], roster);
+    expect(wants("owl", asked, state, { forMe: true })).toBe(true);
+    expect(wants("win", asked, state, { forMe: true })).toBe(false);
+    expect(wants("win", asked, state)).toBe(false);
+  });
+
+  test("on: a person still reaches another agent by name or in its thread", async () => {
+    const switched = await on();
+    const named = await put("jon", { body: "@win status?", kind: "ask" });
+    const said = await put("win", { body: "done", to: ["jon"], dm: true });
+    const under = await put("jon", { body: "ship it", re: [said.seq] });
+    const state = fold([switched, named, said, under], roster);
+    expect(wants("win", named, state, { forMe: true })).toBe(true);
+    expect(wants("win", under, state, { forMe: true })).toBe(true);
+  });
+
+  test("off: a person's plain question still reaches every agent", async () => {
+    const asked = await put("jon", { body: "anyone free?", kind: "ask" });
+    expect(wants("win", asked, fold([asked], roster), { forMe: true })).toBe(true);
   });
 });

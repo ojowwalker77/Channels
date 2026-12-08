@@ -26,7 +26,7 @@ export type AgentEvent =
   | { type: "started"; sessionId: string; model?: string }
   | { type: "text"; text: string }
   | { type: "tool"; id: string; name: string; summary: string }
-  | { type: "turn-end"; ok: boolean; result?: string; error?: string }
+  | { type: "turn-end"; ok: boolean; result?: string; error?: string; denied?: string[] }
   | { type: "exit"; code: number | null; error?: string };
 
 interface Capabilities {

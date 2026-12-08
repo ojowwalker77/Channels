@@ -48,6 +48,12 @@ function specComment(me: string, m: Message, state: ChannelState): boolean {
   return !!spec && onSpec(state, spec.ask).has(me);
 }
 
+function leadsMain(state: ChannelState, me: string, m: Message, room: string): boolean {
+  if (!state.mainLeadOnly || !state.lead || state.lead === me || room !== GENERAL_ROOM) return false;
+  const sender = state.members.get(m.from);
+  return !!sender && isPerson(sender) && !m.to?.length;
+}
+
 export function wants(me: string, m: Message, state: ChannelState | null, d: Delivery = {}): boolean {
   if (m.from === me) return false;
   if (ignored(state?.trust.get(m.seq))) return false;
@@ -74,9 +80,10 @@ export function wants(me: string, m: Message, state: ChannelState | null, d: Del
   const place = state?.placeOf.get(m.seq);
   const inMyThread = !!state?.threadPeople.get(state.threadOf.get(m.seq) ?? m.seq)?.has(me);
   if (state && place && place.kind !== "main") return isDirectedAt(m, me) || threadMembers(state, place).includes(me) || inMyThread;
+  const room = state?.roomOf.get(m.seq) ?? m.room ?? GENERAL_ROOM;
+  if (state && leadsMain(state, me, m, room) && !addressed && !inMyThread) return false;
   const asking = isForAgent(m, me) && (m.kind === "ask" || m.kind === "blocking");
   if (d.forMe) return addressed || asking;
-  const room = state?.roomOf.get(m.seq) ?? m.room ?? GENERAL_ROOM;
   const here = state?.rooms.get(room);
   const sender = state?.members.get(m.from);
   const leadHears = !!here && !here.members && state?.lead === me && !!sender && isPerson(sender);

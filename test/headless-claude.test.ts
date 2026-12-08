@@ -83,6 +83,20 @@ describe("kiwi runs Claude Code headless over stream-json, the way the Agent SDK
     expect(claudeEvents(JSON.stringify({ type: "result", subtype: "success", is_error: true, result: "Not signed in" }))).toEqual([
       { type: "turn-end", ok: false, result: "Not signed in", error: "Not signed in" },
     ]);
+    expect(
+      claudeEvents(
+        JSON.stringify({
+          type: "result",
+          subtype: "success",
+          is_error: false,
+          result: "Can't.",
+          permission_denials: [
+            { tool_name: "Bash", tool_input: { command: "kiwi listen --now" } },
+            { tool_name: "Write", tool_input: { file_path: "a" } },
+          ],
+        }),
+      ),
+    ).toEqual([{ type: "turn-end", ok: true, result: "Can't.", denied: ["kiwi listen --now"] }]);
     expect(claudeEvents(JSON.stringify({ type: "stream_event" }))).toEqual([]);
     expect(claudeEvents("not json")).toEqual([]);
   });
