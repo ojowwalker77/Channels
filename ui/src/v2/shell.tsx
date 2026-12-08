@@ -20,6 +20,7 @@ import { coordinatorOf, mainChatKeeps, projectCards, stateOf, threadsOf, type Pr
 
 const SettingsSheet = later(() => import("~/v2/settings").then((m) => m.SettingsSheet))
 const NewProjectSheet = later(() => import("~/v2/new-project").then((m) => m.NewProjectSheet))
+const SpecPage = later(() => import("~/specs/page").then((m) => m.SpecPage))
 
 const GENERAL = { kind: "room", room: "general" } as const
 const CLOSE_AFTER_MS = 160
@@ -38,10 +39,21 @@ export function V2Shell() {
   const { app, nav } = useApp()
   const channel = app.channel
   const thread = channel && nav.where.kind === "task" ? channel.tasks.find((k) => k.id === (nav.where as { task: number }).task) : undefined
+  const spec = channel && nav.tab === "specs" && nav.spec !== undefined ? channel.specs?.find((s) => s.ask === nav.spec) : undefined
   return (
     <div className="v2">
-      <Boundary resetKey={`${channel?.code ?? "home"}\n${thread?.id ?? ""}`}>
-        {!channel ? <Home /> : thread ? <ThreadView channel={channel} task={thread} /> : <ProjectView channel={channel} />}
+      <Boundary resetKey={`${channel?.code ?? "home"}\n${thread?.id ?? ""}\n${spec?.ask ?? ""}`}>
+        {!channel ? (
+          <Home />
+        ) : spec ? (
+          <Canvas wide>
+            <SpecPage key={`${channel.code}:${spec.ask}`} channel={channel} spec={spec} />
+          </Canvas>
+        ) : thread ? (
+          <ThreadView channel={channel} task={thread} />
+        ) : (
+          <ProjectView channel={channel} />
+        )}
       </Boundary>
       <TopLeft channel={channel} task={thread} />
       {channel && <TopRight channel={channel} task={thread} />}
@@ -351,10 +363,10 @@ function Home() {
   )
 }
 
-function Canvas({ children }: { children: ReactNode }) {
+function Canvas({ children, wide }: { children: ReactNode; wide?: boolean }) {
   return (
     <main className="v2-canvas">
-      <div className="v2-chat">
+      <div className={cx("v2-chat", wide && "is-page")}>
         <Suspense fallback={null}>{children}</Suspense>
       </div>
     </main>

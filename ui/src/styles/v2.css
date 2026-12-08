@@ -563,6 +563,11 @@
   min-height: 0;
 }
 
+.v2-chat.is-page {
+  overflow-y: auto;
+  padding-top: calc(var(--c-top) + 8px);
+}
+
 .v2-chat > .feed-wrap {
   flex: 1;
   min-height: 0;
