@@ -41,6 +41,11 @@ export function toolSummary(name: string, input: unknown): string {
   return said ? clip(`${name} ${said}`) : name;
 }
 
+function deniedCommands(denials: unknown): string[] {
+  if (!Array.isArray(denials)) return [];
+  return denials.flatMap((d) => (isRecord(d) && d.tool_name === "Bash" && isRecord(d.tool_input) && text(d.tool_input.command) ? [d.tool_input.command as string] : []));
+}
+
 export function claudeEvents(line: string): AgentEvent[] {
   let row: unknown;
   try {
@@ -73,7 +78,8 @@ export function claudeEvents(line: string): AgentEvent[] {
     const errors = Array.isArray(row.errors) ? row.errors.filter((e): e is string => typeof e === "string") : [];
     const subtype = text(row.subtype);
     const error = ok ? undefined : errors.join("; ") || (subtype !== "success" ? subtype : undefined) || result || "the turn failed";
-    return [{ type: "turn-end", ok, ...(result ? { result } : {}), ...(error ? { error } : {}) }];
+    const denied = deniedCommands(row.permission_denials);
+    return [{ type: "turn-end", ok, ...(result ? { result } : {}), ...(error ? { error } : {}), ...(denied.length ? { denied } : {}) }];
   }
   return [];
 }

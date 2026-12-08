@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { generateIdentity, sign, verify, type Identity } from "@kiwi/core/identity.ts";
 import type { Event, Message } from "@kiwi/core/protocol.ts";
 import { fold, type Roster } from "@kiwi/core/state.ts";
-import { briefText, nudge } from "../src/headless/brief.ts";
+import { BLOCKED, briefText, kiwiDenied, nudge } from "../src/headless/brief.ts";
 import { agentEnv, backoff, kiwiShim } from "../src/headless/runner.ts";
 
 const ids: Record<string, Identity> = {};
@@ -75,5 +75,21 @@ describe("the runner's process plumbing", () => {
     const dir = kiwiShim(join(mkdtempSync(join(tmpdir(), "kiwi-shim-")), "bin"), ["/opt/bun", "/src/main.ts"]);
     expect(readFileSync(join(dir, "kiwi"), "utf8")).toBe('#!/bin/sh\nexec /opt/bun /src/main.ts "$@"\n');
     expect(statSync(join(dir, "kiwi")).mode & 0o111).toBeTruthy();
+  });
+});
+
+describe("an agent that can't run kiwi", () => {
+  test("is told apart from other denied commands", () => {
+    expect(kiwiDenied(["kiwi listen --now"])).toBe(true);
+    expect(kiwiDenied(["git status; kiwi status"])).toBe(true);
+    expect(kiwiDenied(["cd x && kiwi send <<'EOF'\nhi\nEOF"])).toBe(true);
+    expect(kiwiDenied(["rm -rf build", "echo kiwis"])).toBe(false);
+  });
+
+  test("the notice names the harness and what to do", () => {
+    const said = BLOCKED("Claude Code");
+    expect(said).toContain("Claude Code");
+    expect(said).toContain("Bash(kiwi:*)");
+    expect(said).toContain("normal terminal");
   });
 });

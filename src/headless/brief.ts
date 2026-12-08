@@ -15,6 +15,11 @@ export interface Nudge {
   text: string | null;
 }
 
+export const kiwiDenied = (commands: readonly string[]): boolean => commands.some((c) => /(^|[;&|(]\s*)kiwi(\s|$)/m.test(c));
+
+export const BLOCKED = (harness: string): string =>
+  `I can't run \`kiwi\` on this computer, so I can't read or answer this project. ${harness} turned down my kiwi commands: it is in a permission mode that asks first, and nobody can answer it here. This happens when the app was started from inside another agent's session, or when bypass mode is turned off in ${harness}'s settings. Start the app from a normal terminal, or allow \`Bash(kiwi:*)\` in ${harness}'s settings, then I'll pick up from here.`;
+
 const listenCmd = (lead: boolean, mc: string) => `${mc} listen --now${lead ? "" : " --for-me"}`;
 
 const unreadLine = (n: number, lead: boolean, mc: string) =>
