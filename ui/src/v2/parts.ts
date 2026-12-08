@@ -21,10 +21,10 @@ export function threadsOf(channel: Pick<Channel, "tasks">): Threads {
 
 export const coordinatorOf = (channel: Pick<Channel, "lead" | "people">): Person | undefined => (channel.lead ? channel.people.find((p) => p.name === channel.lead) : undefined)
 
-export const mainChatKeeps = (channel: Pick<Channel, "lead" | "people">): ((m: Pick<Message, "from" | "system">) => boolean) => {
+export const mainChatKeeps = (channel: Pick<Channel, "lead" | "people">): ((m: Pick<Message, "from" | "system" | "ask">) => boolean) => {
   if (!channel.lead) return () => true
   const agents = new Set(channel.people.filter((p) => p.kind === "agent" && p.name !== channel.lead).map((p) => p.name))
-  return (m) => !!m.system || !agents.has(m.from)
+  return (m) => !!m.system || !!m.ask || !agents.has(m.from)
 }
 
 export interface ProjectCard {
