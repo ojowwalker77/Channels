@@ -9,43 +9,35 @@ import { cx } from "~/kit/bits"
 import { Boundary } from "~/kit/boundary"
 import { Icon } from "~/kit/icons"
 import { ago } from "~/kit/time"
-import type { Channel, Task } from "~/model"
+import type { Channel, Spec, Task } from "~/model"
 import { useApp, useGo, useNav, useOpenToType } from "~/nav"
 import { Shown, shown } from "~/names"
 import { wordsPlain } from "~/words"
 import { t } from "~/i18n/i18n"
-import { AgentsMenu, agentsOf } from "~/v2/agents"
+import { IconButton, PALETTE_EVENT, STATE_WORDS, StateIcon } from "~/v2/bits"
 import { NoCoordinator } from "~/v2/new-project"
-import { coordinatorOf, mainChatKeeps, projectCards, stateOf, threadsOf, type ProjectCard, type ThreadState } from "~/v2/parts"
+import { coordinatorOf, mainChatKeeps, projectCards, stateOf, threadsOf } from "~/v2/parts"
+import { SidePanel } from "~/v2/side"
 
 const SettingsSheet = later(() => import("~/v2/settings").then((m) => m.SettingsSheet))
 const NewProjectSheet = later(() => import("~/v2/new-project").then((m) => m.NewProjectSheet))
+const SpecPage = later(() => import("~/specs/page").then((m) => m.SpecPage))
 
 const GENERAL = { kind: "room", room: "general" } as const
-const CLOSE_AFTER_MS = 160
-const PALETTE_EVENT = "kiwi:v2:palette"
 const PALETTE_ROWS = 7
-
-const STATE_WORDS: Record<ThreadState, () => string> = {
-  needs: () => t("v2.state.needs"),
-  working: () => t("v2.state.working"),
-  review: () => t("v2.state.review"),
-  todo: () => t("v2.state.todo"),
-  done: () => t("v2.state.done"),
-}
+const SIDE_KEY = "kiwi:v2:side"
+const SIDE_ROOM = 880
 
 export function V2Shell() {
   const { app, nav } = useApp()
   const channel = app.channel
   const thread = channel && nav.where.kind === "task" ? channel.tasks.find((k) => k.id === (nav.where as { task: number }).task) : undefined
+  const spec = channel && nav.tab === "specs" && nav.spec !== undefined ? channel.specs?.find((s) => s.ask === nav.spec) : undefined
   return (
     <div className="v2">
-      <Boundary resetKey={`${channel?.code ?? "home"}\n${thread?.id ?? ""}`}>
-        {!channel ? <Home /> : thread ? <ThreadView channel={channel} task={thread} /> : <ProjectView channel={channel} />}
+      <Boundary resetKey={`${channel?.code ?? "home"}\n${thread?.id ?? ""}\n${spec?.ask ?? ""}`}>
+        {!channel ? <Home /> : <Project channel={channel} task={spec ? undefined : thread} spec={spec} />}
       </Boundary>
-      <TopLeft channel={channel} task={thread} />
-      {channel && <TopRight channel={channel} task={thread} />}
-      <BottomLeft />
       <Palette channel={channel ?? null} />
       {nav.page === "settings" && (
         <Suspense fallback={null}>
@@ -61,19 +53,25 @@ export function V2Shell() {
   )
 }
 
-function useHoverOpen() {
-  const [open, setOpen] = useState(false)
-  const timer = useRef<number | undefined>(undefined)
-  useEffect(() => () => window.clearTimeout(timer.current), [])
-  const enter = () => {
-    window.clearTimeout(timer.current)
-    setOpen(true)
+function useSide(): [boolean, (open: boolean) => void] {
+  const [open, setOpen] = useState(() => {
+    try {
+      const kept = localStorage.getItem(SIDE_KEY)
+      return kept ? kept === "open" : window.innerWidth > SIDE_ROOM
+    } catch {
+      // storage can be off (private windows); the panel then opens when there is room for it
+      return window.innerWidth > SIDE_ROOM
+    }
+  })
+  const set = (next: boolean) => {
+    setOpen(next)
+    try {
+      localStorage.setItem(SIDE_KEY, next ? "open" : "shut")
+    } catch {
+      // storage can be off; the choice then lasts until reload
+    }
   }
-  const leave = () => {
-    window.clearTimeout(timer.current)
-    timer.current = window.setTimeout(() => setOpen(false), CLOSE_AFTER_MS)
-  }
-  return { open, setOpen, enter, leave }
+  return [open, set]
 }
 
 function useDismiss(open: boolean, close: () => void, root: RefObject<HTMLElement | null>) {
@@ -94,203 +92,158 @@ function useDismiss(open: boolean, close: () => void, root: RefObject<HTMLElemen
   }, [open, close, root])
 }
 
-function ChromeButton({ icon, label, active, onClick }: { icon: Parameters<typeof Icon>[0]["name"]; label: string; active?: boolean; onClick: () => void }) {
-  return (
-    <button type="button" className={cx("v2-glyph-btn", active && "is-active")} aria-label={label} title={label} aria-pressed={active} onClick={onClick}>
-      <Icon name={icon} size={17} />
-    </button>
-  )
+function useMenu() {
+  const [open, setOpen] = useState(false)
+  const root = useRef<HTMLDivElement>(null)
+  const close = useMemo(() => () => setOpen(false), [])
+  useDismiss(open, close, root)
+  return { open, setOpen, root, close }
 }
 
-function TopLeft({ channel, task }: { channel: Channel | null | undefined; task: Task | undefined }) {
-  const go = useGo()
-  const open = useOpenToType()
+function Project({ channel, task, spec }: { channel: Channel; task: Task | undefined; spec: Spec | undefined }) {
+  const [side, setSide] = useSide()
   return (
-    <div className="v2-top-left">
-      <div className="v2-pill">
-        <ChromeButton icon="plus" label={t("v2.new.project")} onClick={() => go({ to: "dialog", dialog: "new-channel" })} />
-      </div>
-      <ProjectPicker current={channel ?? null} />
-      {channel && task && (
-        <div className="v2-pill">
-          <ChromeButton icon="back" label={t("v2.back", { name: channel.title })} onClick={() => open(channel.code, GENERAL)} />
-          <span className="v2-pill-label v2-pill-title">
-            <Shown value={task.title} />
-          </span>
+    <div className={cx("v2-project", side && "has-side")}>
+      <section className="v2-main">
+        <MainBar channel={channel} task={task} spec={spec} side={side} onSide={() => setSide(true)} />
+        <div className={cx("v2-chat", spec ? "is-page" : task ? "is-thread" : "is-lead")}>
+          <Suspense fallback={null}>
+            {spec ? <SpecPage key={`${channel.code}:${spec.ask}`} channel={channel} spec={spec} /> : task ? <ThreadChat channel={channel} task={task} /> : <LeadChat channel={channel} />}
+          </Suspense>
         </div>
-      )}
+      </section>
+      {side && <SidePanel channel={channel} here={task?.id} onClose={() => setSide(false)} />}
     </div>
   )
 }
 
-function ProjectPicker({ current }: { current: Channel | null }) {
+function MainBar({ channel, task, spec, side, onSide }: { channel: Channel; task: Task | undefined; spec: Spec | undefined; side: boolean; onSide: () => void }) {
+  const open = useOpenToType()
+  const back = () => open(channel.code, GENERAL)
+  const inside = task ? <Shown value={task.title} /> : spec ? <Shown value={spec.title} /> : null
+  return (
+    <header className="v2-bar">
+      {inside ? (
+        <>
+          <IconButton icon="back" label={t("v2.back", { name: channel.title })} onClick={back} />
+          <button type="button" className="v2-crumb" onClick={back}>
+            {channel.title}
+          </button>
+          <span className="v2-crumb-sep">/</span>
+          <span className="v2-bar-title">{inside}</span>
+          {task && <StateTag task={task} />}
+          {task && <Steps task={task} />}
+        </>
+      ) : (
+        <ProjectMenu channel={channel} />
+      )}
+      <span className="v2-grow" />
+      <BarTools />
+      {!side && <IconButton icon="sidebar" label={t("v2.side.open")} onClick={onSide} />}
+    </header>
+  )
+}
+
+function BarTools() {
+  const go = useGo()
+  const nav = useNav()
+  return (
+    <>
+      <IconButton icon="search" label={t("v2.palette.open")} onClick={() => window.dispatchEvent(new Event(PALETTE_EVENT))} />
+      <IconButton icon="gear" label={t("v2.settings")} active={nav.page === "settings"} onClick={() => go({ to: "settings" })} />
+    </>
+  )
+}
+
+function StateTag({ task }: { task: Task }) {
+  const state = stateOf(task)
+  return (
+    <span className={cx("v2-state-tag", `is-${state}`)}>
+      <StateIcon state={state} />
+      {STATE_WORDS[state]()}
+    </span>
+  )
+}
+
+function ProjectMenu({ channel }: { channel: Channel }) {
   const { app } = useApp()
   const go = useGo()
-  const { open, setOpen, enter, leave } = useHoverOpen()
-  const cards = projectCards(app.channels, app.home)
-  const others = cards.filter((c) => c.code !== current?.code)
-  const name = current?.title ?? t("v2.projects")
-  const pick = (card: ProjectCard) => {
-    setOpen(false)
-    go({ to: "channel", code: card.code })
-  }
+  const { open, setOpen, root, close } = useMenu()
+  const others = projectCards(app.channels, app.home).filter((c) => c.code !== channel.code)
   return (
-    <div className={cx("v2-pill", "v2-picker", open && "is-open")} onMouseEnter={enter} onMouseLeave={leave}>
-      <button type="button" className="v2-picker-head" aria-expanded={open} title={t("v2.switch")} onClick={() => setOpen(!open)}>
-        {name}
+    <div className="v2-anchor" ref={root}>
+      <button type="button" className={cx("v2-project-btn", open && "is-open")} aria-expanded={open} aria-haspopup="menu" title={t("v2.switch")} onClick={() => setOpen(!open)}>
+        <span className="v2-project-tile">
+          <Icon name="folder" size={14} />
+        </span>
+        <span className="v2-project-name">{channel.title}</span>
+        <Icon name="down" size={10} />
       </button>
       {open && (
-        <div className="v2-picker-body">
-          <hr className="v2-divider" />
-          {current && (
+        <div className="v2-popup v2-drop" role="menu">
+          <div className="v2-menu-scroll">
+            {others.length > 0 && <p className="v2-menu-head">{t("v2.switch")}</p>}
+            {others.map((card) => (
+              <button
+                key={card.code}
+                type="button"
+                role="menuitem"
+                className="v2-menu-row"
+                onClick={() => {
+                  close()
+                  go({ to: "channel", code: card.code })
+                }}
+              >
+                <span className={cx("v2-indicator", card.needsYou > 0 && "is-needs")} />
+                <span className="v2-grow">{card.title}</span>
+                {card.needsYou > 0 && <span className="v2-menu-count num">{card.needsYou}</span>}
+              </button>
+            ))}
+            {others.length > 0 && <hr className="v2-divider" />}
             <button
               type="button"
+              role="menuitem"
               className="v2-menu-row"
               onClick={() => {
-                setOpen(false)
+                close()
                 go({ to: "home" })
               }}
             >
-              <span className="v2-indicator" />
-              <span className="v2-grow">{t("v2.projects")}</span>
+              <Icon name="folder" size={13} />
+              <span className="v2-grow">{t("v2.projects.all")}</span>
             </button>
-          )}
-          {others.map((card) => (
-            <button key={card.code} type="button" className="v2-menu-row" onClick={() => pick(card)}>
-              <span className={cx("v2-indicator", card.needsYou > 0 && "is-needs")} />
-              <span className="v2-grow">{card.title}</span>
-              {card.needsYou > 0 && <span className="v2-menu-count num">{card.needsYou}</span>}
-            </button>
-          ))}
-          <hr className="v2-divider" />
-          <button
-            type="button"
-            className="v2-menu-row is-filled"
-            onClick={() => {
-              setOpen(false)
-              go({ to: "dialog", dialog: "new-channel" })
-            }}
-          >
-            <Icon name="plus" size={11} />
-            <span className="v2-grow">{t("v2.new.project")}</span>
-          </button>
-        </div>
-      )}
-    </div>
-  )
-}
-
-function BottomLeft() {
-  const go = useGo()
-  const nav = useNav()
-  const on = nav.page === "settings"
-  return (
-    <div className="v2-bottom-left">
-      <div className="v2-pill">
-        <ChromeButton icon="gear" label={t("v2.settings")} active={on} onClick={() => go(on ? { to: "back" } : { to: "settings" })} />
-      </div>
-    </div>
-  )
-}
-
-function TopRight({ channel, task }: { channel: Channel; task: Task | undefined }) {
-  const [menu, setMenu] = useState<"threads" | "agents" | null>(null)
-  const open = menu === "threads"
-  const root = useRef<HTMLDivElement>(null)
-  useDismiss(menu !== null, () => setMenu(null), root)
-  const agents = agentsOf(channel)
-  const working = agents.filter((p) => p.presence === "online" && p.activity).length
-  const { open: list } = threadsOf(channel)
-  const needs = list.filter((k) => stateOf(k) === "needs").length
-  return (
-    <div className="v2-top-right" ref={root}>
-      {task && <Steps task={task} />}
-      <div className="v2-pill">
-        <button type="button" className={cx("v2-glyph-btn", "is-wide", open && "is-active")} aria-expanded={open} title={t("v2.threads")} onClick={() => setMenu(open ? null : "threads")}>
-          <Icon name="thread" size={17} />
-          <span className="v2-pill-label num">{list.length}</span>
-          {needs > 0 && <span className="v2-indicator is-needs" title={t("v2.project.needs", { count: needs })} />}
-        </button>
-        <span className="v2-bar-divider" />
-        <button
-          type="button"
-          className={cx("v2-glyph-btn", "is-wide", menu === "agents" && "is-active")}
-          aria-expanded={menu === "agents"}
-          title={t("v2.agents.open")}
-          onClick={() => setMenu(menu === "agents" ? null : "agents")}
-        >
-          <Icon name="agent" size={17} />
-          {agents.length > 0 && <span className="v2-pill-label num">{agents.length}</span>}
-          {working > 0 && <span className="v2-indicator is-working" />}
-        </button>
-        <span className="v2-bar-divider" />
-        <ChromeButton icon="search" label={t("v2.palette.open")} onClick={() => window.dispatchEvent(new Event(PALETTE_EVENT))} />
-      </div>
-      {open && <ThreadMenu channel={channel} here={task?.id} onPick={() => setMenu(null)} />}
-      {menu === "agents" && <AgentsMenu channel={channel} />}
-    </div>
-  )
-}
-
-function ThreadMenu({ channel, here, onPick }: { channel: Channel; here: number | undefined; onPick: () => void }) {
-  const open = useOpenToType()
-  const [showDone, setShowDone] = useState(false)
-  const { open: live, done } = threadsOf(channel)
-  const rows = showDone ? [...live, ...done] : live
-  return (
-    <div className="v2-popup v2-thread-menu">
-      {rows.length === 0 && <p className="v2-menu-note">{t("v2.threads.none")}</p>}
-      <div className="v2-menu-scroll">
-        {rows.map((task) => {
-          const state = stateOf(task)
-          return (
             <button
-              key={task.id}
               type="button"
-              className={cx("v2-menu-row", "is-tall", here === task.id && "is-current")}
+              role="menuitem"
+              className="v2-menu-row"
               onClick={() => {
-                onPick()
-                open(channel.code, { kind: "task", task: task.id })
+                close()
+                go({ to: "dialog", dialog: "new-channel" })
               }}
             >
-              <span className={cx("v2-indicator", `is-${state}`)} />
-              <span className="v2-menu-text">
-                <span className="v2-menu-title">
-                  <Shown value={task.title} />
-                </span>
-                <span className="v2-menu-desc">{[STATE_WORDS[state](), task.owner].filter(Boolean).join(" · ")}</span>
-              </span>
+              <Icon name="plus" size={13} />
+              <span className="v2-grow">{t("v2.new.project")}</span>
             </button>
-          )
-        })}
-      </div>
-      {done.length > 0 && (
-        <>
-          <hr className="v2-divider" />
-          <button type="button" className="v2-menu-row is-filled" aria-expanded={showDone} onClick={() => setShowDone(!showDone)}>
-            <span className="v2-grow">{t("v2.threads.done", { count: done.length })}</span>
-            <Icon name={showDone ? "down" : "chevron"} size={11} />
-          </button>
-        </>
+          </div>
+        </div>
       )}
     </div>
   )
 }
 
 function Steps({ task }: { task: Task }) {
-  const { open, enter, leave, setOpen } = useHoverOpen()
+  const { open, setOpen, root } = useMenu()
   const steps = task.steps ?? []
   if (!steps.length) return null
   const finished = steps.filter((s) => s.state === "done").length
   return (
-    <div className={cx("v2-pill", "v2-picker", "is-right", open && "is-open")} onMouseEnter={enter} onMouseLeave={leave}>
-      <button type="button" className="v2-picker-head" aria-expanded={open} onClick={() => setOpen(!open)}>
+    <div className="v2-anchor" ref={root}>
+      <button type="button" className={cx("v2-bar-btn", open && "is-open")} aria-expanded={open} onClick={() => setOpen(!open)}>
         <span className="v2-ring" style={{ "--done": `${(finished / steps.length) * 360}deg` } as CSSProperties} />
         <span>{t("v2.thread.steps", { done: finished, count: steps.length })}</span>
       </button>
       {open && (
-        <div className="v2-picker-body">
-          <hr className="v2-divider" />
+        <div className="v2-popup v2-drop is-wide">
           <ol className="v2-steps">
             {steps.map((s) => (
               <li key={s.id} className={`is-${s.state}`}>
@@ -310,84 +263,84 @@ function Steps({ task }: { task: Task }) {
 function Home() {
   const { app } = useApp()
   const go = useGo()
+  const [query, setQuery] = useState("")
   const cards = projectCards(app.channels, app.home)
+  const q = query.trim().toLowerCase()
+  const found = q ? cards.filter((c) => c.title.toLowerCase().includes(q)) : cards
   return (
-    <main className="v2-canvas v2-home">
-      <div className="v2-board">
-        {cards.length === 0 && (
-          <div className="v2-empty">
-            <p>{t("v2.projects.empty")}</p>
-            <div className="v2-pill">
-              <button type="button" className="v2-glyph-btn is-wide" onClick={() => go({ to: "dialog", dialog: "new-channel" })}>
-                <Icon name="plus" size={17} />
-                <span className="v2-pill-label">{t("v2.new.project")}</span>
-              </button>
-            </div>
+    <main className="v2-home">
+      <header className="v2-bar">
+        <span className="v2-grow" />
+        <BarTools />
+      </header>
+      <div className="v2-home-scroll">
+        <div className="v2-home-body">
+          <div className="v2-home-head">
+            <h1 className="v2-home-title">{t("v2.projects")}</h1>
+            <button type="button" className="v2-btn is-primary" onClick={() => go({ to: "dialog", dialog: "new-channel" })}>
+              <Icon name="plus" size={14} />
+              {t("v2.new.project")}
+            </button>
           </div>
-        )}
-        {cards.map((card) => (
-          <button key={card.code} type="button" className="v2-card" onClick={() => go({ to: "channel", code: card.code })}>
-            <span className="v2-card-title">{card.title}</span>
-            <span className="v2-card-desc">{card.coordinator ? t("v2.project.coordinator", { name: card.coordinator }) : t("v2.project.no.coordinator")}</span>
-            <span className="v2-card-foot">
-              {card.needsYou > 0 && (
-                <span className="v2-tag is-needs">
-                  <span className="v2-indicator is-needs" />
-                  {t("v2.project.needs", { count: card.needsYou })}
-                </span>
-              )}
-              {card.working > 0 && (
-                <span className="v2-tag">
-                  <span className="v2-indicator is-working" />
-                  {t("v2.project.working", { count: card.working })}
-                </span>
-              )}
-              <span className="v2-card-time num">{ago(card.last)}</span>
-            </span>
-          </button>
-        ))}
+          {cards.length === 0 ? (
+            <div className="v2-empty">
+              <p>{t("v2.projects.empty")}</p>
+            </div>
+          ) : (
+            <>
+              <label className="v2-search is-big">
+                <Icon name="search" size={16} />
+                <input value={query} placeholder={t("v2.home.search")} aria-label={t("v2.home.search")} spellCheck={false} onChange={(e) => setQuery(e.target.value)} />
+              </label>
+              <div className="v2-board">
+                {found.map((card) => (
+                  <button key={card.code} type="button" className="v2-card" onClick={() => go({ to: "channel", code: card.code })}>
+                    <span className="v2-card-title">{card.title}</span>
+                    <span className="v2-card-desc">{card.coordinator ? t("v2.project.coordinator", { name: card.coordinator }) : t("v2.project.no.coordinator")}</span>
+                    <span className="v2-card-foot">
+                      {card.needsYou > 0 && (
+                        <span className="v2-tag is-needs">
+                          <span className="v2-indicator is-needs" />
+                          {t("v2.project.needs", { count: card.needsYou })}
+                        </span>
+                      )}
+                      {card.working > 0 && (
+                        <span className="v2-tag">
+                          <span className="v2-indicator is-working" />
+                          {t("v2.project.working", { count: card.working })}
+                        </span>
+                      )}
+                      <span className="v2-card-time num">{ago(card.last)}</span>
+                    </span>
+                  </button>
+                ))}
+              </div>
+              {found.length === 0 && <p className="v2-side-note">{t("v2.palette.none")}</p>}
+            </>
+          )}
+        </div>
       </div>
     </main>
   )
 }
 
-function Canvas({ children }: { children: ReactNode }) {
-  return (
-    <main className="v2-canvas">
-      <div className="v2-chat">
-        <Suspense fallback={null}>{children}</Suspense>
-      </div>
-    </main>
-  )
-}
-
-function ProjectView({ channel }: { channel: Channel }) {
+function LeadChat({ channel }: { channel: Channel }) {
   const coordinator = coordinatorOf(channel)
   const keep = useMemo(() => mainChatKeeps({ lead: channel.lead, people: channel.people }), [channel.lead, channel.people])
   if (!coordinator)
     return (
-      <Canvas>
-        <div className="v2-empty">
-          <NoCoordinator channel={channel} />
-        </div>
-      </Canvas>
+      <div className="v2-empty">
+        <NoCoordinator channel={channel} />
+      </div>
     )
   const name = shown(coordinator)
-  return (
-    <Canvas>
-      <Conversation channel={channel} jump={null} keep={keep} placeholder={name === t("v2.agents.coordinator") ? t("v2.message.coordinator.plain") : t("v2.message.coordinator", { name })} />
-    </Canvas>
-  )
+  return <Conversation channel={channel} jump={null} keep={keep} placeholder={name === t("v2.agents.coordinator") ? t("v2.message.coordinator.plain") : t("v2.message.coordinator", { name })} />
 }
 
-function ThreadView({ channel, task }: { channel: Channel; task: Task }) {
+function ThreadChat({ channel, task }: { channel: Channel; task: Task }) {
   const nav = useNav()
   const owner = task.owner ? channel.people.find((p) => p.name === task.owner) : undefined
-  return (
-    <Canvas>
-      <Conversation key={`${nav.visit}`} channel={channel} jump={null} placeholder={owner ? t("v2.message.agent", { name: shown(owner) }) : undefined} />
-    </Canvas>
-  )
+  return <Conversation key={`${nav.visit}`} channel={channel} jump={null} placeholder={owner ? t("v2.message.agent", { name: shown(owner) }) : undefined} />
 }
 
 interface PaletteItem {

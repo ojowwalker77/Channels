@@ -1,4 +1,6 @@
-import type { Channel, ChannelTile, HomeChannel, Message, Person, Task, TaskStatus } from "~/model"
+import { ROLE_FACT } from "@kiwi/core/roles.ts"
+
+import type { Channel, ChannelTile, HomeChannel, Message, Person, PullRequest, Spec, Task, TaskStatus } from "~/model"
 
 const ORDER: Record<TaskStatus, number> = { waiting: 0, doing: 1, review: 2, landing: 3, todo: 4, done: 5 }
 
@@ -18,6 +20,31 @@ export function threadsOf(channel: Pick<Channel, "tasks">): Threads {
   const done = live.filter((t) => t.status === "done").sort((a, b) => b.updatedAt - a.updatedAt)
   return { open, done }
 }
+
+export const GROUP_ORDER: readonly ThreadState[] = ["needs", "working", "review", "todo", "done"]
+
+export interface ThreadGroup {
+  state: ThreadState
+  tasks: Task[]
+}
+
+export function groupThreads(tasks: readonly Task[]): ThreadGroup[] {
+  return GROUP_ORDER.map((state) => ({ state, tasks: tasks.filter((task) => stateOf(task) === state) })).filter((g) => g.tasks.length > 0)
+}
+
+export type Artifact = { kind: "pr"; key: string; at: number; pr: PullRequest } | { kind: "spec"; key: string; at: number; spec: Spec }
+
+export function artifactsOf(channel: Pick<Channel, "prs" | "tasks" | "specs">): Artifact[] {
+  const prs = new Map<string, Artifact>()
+  for (const pr of channel.prs ?? []) prs.set(pr.url, { kind: "pr", key: pr.url, at: pr.mergedAt ?? pr.at ?? 0, pr })
+  for (const task of channel.tasks) {
+    if (task.pr && !task.archived && !prs.has(task.pr.url)) prs.set(task.pr.url, { kind: "pr", key: task.pr.url, at: task.pr.mergedAt ?? task.pr.at ?? task.updatedAt, pr: task.pr })
+  }
+  const specs: Artifact[] = (channel.specs ?? []).filter((s) => s.stage !== "dropped").map((spec) => ({ kind: "spec", key: `spec:${spec.ask}`, at: spec.edited.at, spec }))
+  return [...prs.values(), ...specs].sort((a, b) => b.at - a.at)
+}
+
+export const memoryOf = (channel: Pick<Channel, "facts">): NonNullable<Channel["facts"]> => (channel.facts ?? []).filter((f) => !f.key.startsWith(ROLE_FACT))
 
 export const coordinatorOf = (channel: Pick<Channel, "lead" | "people">): Person | undefined => (channel.lead ? channel.people.find((p) => p.name === channel.lead) : undefined)
 

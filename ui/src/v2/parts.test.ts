@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
-import type { ChannelTile, HomeChannel, Person, Task } from "~/model"
-import { mainChatKeeps, projectCards, stateOf, threadsOf } from "~/v2/parts"
+import type { ChannelTile, HomeChannel, Person, PullRequest, Spec, Task } from "~/model"
+import { artifactsOf, groupThreads, mainChatKeeps, memoryOf, projectCards, stateOf, threadsOf } from "~/v2/parts"
 
 const task = (id: number, more: Partial<Task> = {}): Task => ({
   id,
@@ -60,5 +60,54 @@ describe("the main chat is the user and the coordinator, nobody else", () => {
 
   test("with no coordinator yet, everything shows", () => {
     expect(mainChatKeeps({ people })({ from: "win" })).toBe(true)
+  })
+})
+
+const pr = (number: number, more: Partial<PullRequest> = {}): PullRequest => ({
+  repo: "kiwi/app",
+  number,
+  title: `PR ${number}`,
+  url: `https://github.com/kiwi/app/pull/${number}`,
+  state: "open",
+  checks: "none",
+  ...more,
+})
+
+describe("the side panel groups threads the way the work stands", () => {
+  test("waiting on you, working, in review, up next, then resolved, and only groups that have threads", () => {
+    const tasks = [task(1, { status: "done" }), task(2, { status: "todo" }), task(3, { status: "waiting" }), task(4), task(5, { status: "landing" })]
+    expect(groupThreads(tasks).map((g) => [g.state, g.tasks.map((t) => t.id)])).toEqual([
+      ["needs", [3]],
+      ["working", [4]],
+      ["review", [5]],
+      ["todo", [2]],
+      ["done", [1]],
+    ])
+    expect(groupThreads([task(1)]).map((g) => g.state)).toEqual(["working"])
+  })
+})
+
+describe("artifacts are the project's pull requests and specs, newest first", () => {
+  test("a pull request on a task and on the project shows once", () => {
+    const shared = pr(7, { at: 50 })
+    const list = artifactsOf({ prs: [shared, pr(8, { at: 10 })], tasks: [task(1, { pr: shared }), task(2, { pr: pr(9, { at: 30 }) })] })
+    expect(list.map((a) => a.key)).toEqual([shared.url, pr(9).url, pr(8).url])
+  })
+
+  test("a dropped spec is left out, and a merged pull request counts from when it merged", () => {
+    const spec = (ask: number, at: number, stage: Spec["stage"]) => ({ ask, edited: { by: "jow", at }, stage }) as Spec
+    const list = artifactsOf({ prs: [pr(1, { at: 5, mergedAt: 40 })], tasks: [], specs: [spec(2, 20, "working"), spec(3, 90, "dropped")] })
+    expect(list.map((a) => a.key)).toEqual([pr(1).url, "spec:2"])
+  })
+})
+
+describe("memory is what the project wrote down, without the role settings", () => {
+  test("role facts stay in Who runs each role", () => {
+    const facts = [
+      { key: "release", value: "Friday", by: "atlas", at: 1 },
+      { key: "role.coder", value: "codex", by: "jow", at: 2 },
+    ]
+    expect(memoryOf({ facts }).map((f) => f.key)).toEqual(["release"])
+    expect(memoryOf({})).toEqual([])
   })
 })
