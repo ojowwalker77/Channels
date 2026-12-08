@@ -83,38 +83,39 @@ function RoleRow({ channel, role }: { channel: Channel; role: RoleName }) {
   )
 }
 
-export function AgentsMenu({ channel }: { channel: Channel }) {
+export function AgentList({ channel }: { channel: Channel }) {
   const { app } = useApp()
   const agents = agentsOf(channel)
   const leadOnly = !!channel.mainLeadOnly
   return (
-    <div className="v2-popup v2-agents-menu">
-      <div className="v2-menu-scroll">
-        <p className="v2-menu-head">{t("v2.agents")}</p>
-        {agents.length === 0 ? <p className="v2-menu-note">{t("v2.agents.none")}</p> : agents.map((p) => <AgentRow key={p.name} person={p} lead={p.name === channel.lead} />)}
-        <hr className="v2-divider" />
-        <p className="v2-menu-head">{t("v2.agents.roles")}</p>
-        <p className="v2-menu-note">{t("v2.agents.roles.note")}</p>
-        {ROLE_NAMES.map((role) => (
-          <RoleRow key={role} channel={channel} role={role} />
-        ))}
-        <hr className="v2-divider" />
-        <button
-          type="button"
-          className="v2-menu-row is-tall"
-          role="switch"
-          aria-checked={leadOnly}
-          disabled={!channel.youOwn}
-          title={channel.youOwn ? undefined : t("v2.agents.owner.only")}
-          onClick={() => app.actions.setMainLeadOnly(channel.code, !leadOnly)}
-        >
-          <span className="v2-menu-text">
-            <span className="v2-menu-title">{t("v2.agents.main.lead")}</span>
-            <span className="v2-menu-desc">{t(leadOnly ? "v2.agents.main.lead.on" : "v2.agents.main.lead.off")}</span>
-          </span>
-          <span className={cx("v2-switch", leadOnly && "is-on")} />
-        </button>
-      </div>
+    <div className="v2-side-list">
+      {agents.length === 0 ? <p className="v2-menu-note">{t("v2.agents.none")}</p> : agents.map((p) => <AgentRow key={p.name} person={p} lead={p.name === channel.lead} />)}
+      <button
+        type="button"
+        className="v2-menu-row is-tall"
+        role="switch"
+        aria-checked={leadOnly}
+        disabled={!channel.youOwn}
+        title={channel.youOwn ? undefined : t("v2.agents.owner.only")}
+        onClick={() => app.actions.setMainLeadOnly(channel.code, !leadOnly)}
+      >
+        <span className="v2-menu-text">
+          <span className="v2-menu-title">{t("v2.agents.main.lead")}</span>
+          <span className="v2-menu-desc">{t(leadOnly ? "v2.agents.main.lead.on" : "v2.agents.main.lead.off")}</span>
+        </span>
+        <span className={cx("v2-switch", leadOnly && "is-on")} />
+      </button>
+    </div>
+  )
+}
+
+export function RoleList({ channel }: { channel: Channel }) {
+  return (
+    <div className="v2-side-list">
+      <p className="v2-menu-note">{t("v2.agents.roles.note")}</p>
+      {ROLE_NAMES.map((role) => (
+        <RoleRow key={role} channel={channel} role={role} />
+      ))}
     </div>
   )
 }
