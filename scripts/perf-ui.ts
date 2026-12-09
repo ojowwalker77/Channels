@@ -51,6 +51,7 @@ export async function passOnboarding(page: Page): Promise<void> {
   const intro = page.locator("dialog.onb");
   await intro
     .or(page.getByRole("textbox", { name: "Your name" }))
+    .or(page.locator(".v2"))
     .first()
     .waitFor();
   if (!(await intro.count())) return;
@@ -63,6 +64,7 @@ export async function passOnboarding(page: Page): Promise<void> {
 
 export async function firstRun(page: Page, name: string): Promise<void> {
   await passOnboarding(page);
+  if (await page.locator(".v2").count()) return;
   await page.getByRole("textbox", { name: "Your name" }).fill(name);
   await page.getByRole("button", { name: "Continue" }).click();
   await page.locator(".rail .tile.is-add").waitFor({ timeout: 15000 });
