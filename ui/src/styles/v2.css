@@ -14,6 +14,12 @@
   -webkit-tap-highlight-color: transparent;
 }
 
+.v2,
+.v2 * {
+  scrollbar-width: thin;
+  scrollbar-color: var(--faint) transparent;
+}
+
 .v2 a[href]:not([class*="v2-"], .btn, [href^="kiwi-mention:"]),
 .v2 .md a:is([href^="http"], [href^="mailto:"]) {
   text-decoration-line: underline !important;
