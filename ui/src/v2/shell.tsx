@@ -2,7 +2,6 @@ import "~/i18n/en/v2"
 import "~/styles/v2.css"
 
 import { type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject, Suspense, useEffect, useMemo, useRef, useState } from "react"
-import { createPortal } from "react-dom"
 
 import { Conversation } from "~/chat/conversation"
 import { later } from "~/kit/later"
@@ -25,7 +24,7 @@ const NewProjectSheet = later(() => import("~/v2/new-project").then((m) => m.New
 
 const GENERAL = { kind: "room", room: "general" } as const
 const PALETTE_EVENT = "kiwi:v2:palette"
-const WIDE = "(min-width: 67.0625rem)"
+const WIDE_REM = 67.0625
 const RAIL_ID = "v2-rail"
 const PALETTE_ROWS = 7
 
@@ -48,8 +47,7 @@ export function V2Shell() {
   const floating = document.documentElement.dataset["wm"] === "floating"
   return (
     <div className="v2">
-      {floating && createPortal(<WindowControls control={app.actions.windowControl} />, document.body)}
-      <TopBar channel={channel ?? null} task={thread} railOpen={railOpen} toggleRail={() => setRailOpen(!railOpen)} />
+      <TopBar channel={channel ?? null} task={thread} railOpen={railOpen} toggleRail={() => setRailOpen(!railOpen)} end={floating ? <WindowControls control={app.actions.windowControl} /> : null} />
       <div className={cx("v2-workspace", channel && railOpen && "has-rail")}>
         <Boundary resetKey={`${channel?.code ?? "home"}\n${thread?.id ?? ""}`}>
           {!channel ? (
@@ -77,31 +75,46 @@ export function V2Shell() {
   )
 }
 
+const isWide = (): boolean => window.innerWidth >= WIDE_REM * (parseFloat(getComputedStyle(document.documentElement).fontSize) || 16)
+
 function useWide(): boolean {
-  const [wide, setWide] = useState(() => window.matchMedia(WIDE).matches)
+  const [wide, setWide] = useState(isWide)
   useEffect(() => {
-    const query = window.matchMedia(WIDE)
-    const change = () => setWide(query.matches)
-    query.addEventListener("change", change)
-    return () => query.removeEventListener("change", change)
+    const check = () => setWide(isWide())
+    const root = new MutationObserver(check)
+    root.observe(document.documentElement, { attributes: true })
+    window.addEventListener("resize", check)
+    return () => {
+      root.disconnect()
+      window.removeEventListener("resize", check)
+    }
   }, [])
   return wide
+}
+
+const dismissing: (() => void)[] = []
+
+function escapeTop(e: KeyboardEvent) {
+  const top = dismissing.at(-1)
+  if (e.key !== "Escape" || e.defaultPrevented || !top) return
+  e.preventDefault()
+  top()
 }
 
 function useDismiss(open: boolean, close: () => void, root: RefObject<HTMLElement | null>) {
   useEffect(() => {
     if (!open) return
-    const key = (e: KeyboardEvent) => {
-      if (e.key === "Escape") close()
-    }
+    const mine = () => close()
+    dismissing.push(mine)
+    if (dismissing.length === 1) window.addEventListener("keydown", escapeTop)
     const down = (e: PointerEvent) => {
       const target = e.target as Element
       if (root.current && !root.current.contains(target) && !target.closest?.(`[aria-controls="${root.current.id}"]`)) close()
     }
-    window.addEventListener("keydown", key)
     window.addEventListener("pointerdown", down)
     return () => {
-      window.removeEventListener("keydown", key)
+      dismissing.splice(dismissing.indexOf(mine), 1)
+      if (!dismissing.length) window.removeEventListener("keydown", escapeTop)
       window.removeEventListener("pointerdown", down)
     }
   }, [open, close, root])
@@ -115,7 +128,7 @@ function BarButton({ icon, label, active, controls, onClick }: { icon: Parameter
   )
 }
 
-function TopBar({ channel, task, railOpen, toggleRail }: { channel: Channel | null; task: Task | undefined; railOpen: boolean; toggleRail: () => void }) {
+function TopBar({ channel, task, railOpen, toggleRail, end }: { channel: Channel | null; task: Task | undefined; railOpen: boolean; toggleRail: () => void; end: ReactNode }) {
   const go = useGo()
   const nav = useNav()
   const open = useOpenToType()
@@ -137,9 +150,10 @@ function TopBar({ channel, task, railOpen, toggleRail }: { channel: Channel | nu
       <div className="v2-bar-tools">
         {task && <Steps task={task} />}
         <BarButton icon="search" label={t("v2.palette.open")} onClick={() => window.dispatchEvent(new Event(PALETTE_EVENT))} />
-        {channel && <BarButton icon="sidebar" label={t("v2.threads")} active={railOpen} controls={RAIL_ID} onClick={toggleRail} />}
+        {channel && <BarButton icon="sidebar" label={t("v2.panel")} active={railOpen} controls={RAIL_ID} onClick={toggleRail} />}
         <BarButton icon="gear" label={t("v2.settings")} active={onSettings} onClick={() => go(onSettings ? { to: "back" } : { to: "settings" })} />
       </div>
+      {end}
     </header>
   )
 }
@@ -217,7 +231,7 @@ function RightPanel({ channel, here, over, close }: { channel: Channel; here: nu
   const agents = agentsOf(channel)
   const needs = live.filter((k) => stateOf(k) === "needs").length
   return (
-    <aside className="v2-rail" id={RAIL_ID} ref={root} aria-label={t("v2.threads")}>
+    <aside className="v2-rail" id={RAIL_ID} ref={root} aria-label={t("v2.panel")}>
       <section className="v2-rail-section">
         <div className="v2-rail-head">
           <h2>{t("v2.threads")}</h2>

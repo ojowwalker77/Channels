@@ -1,5 +1,6 @@
 .v2 {
   position: relative;
+  container: v2 / inline-size;
   display: grid;
   grid-template-rows: var(--top-h) minmax(0, 1fr);
   height: 100vh;
@@ -36,7 +37,7 @@
 }
 
 :root[data-wm="floating"] .v2-bar {
-  padding-right: calc(64px + 48px);
+  padding-right: calc(var(--wm-w) + 16px);
 }
 
 .v2-bar button,
@@ -1298,7 +1299,7 @@
   transition: none !important;
 }
 
-@media (max-width: 67rem) {
+@container v2 (max-width: 67rem) {
   .v2-workspace.has-rail {
     position: relative;
     grid-template-columns: minmax(0, 1fr);
@@ -1316,7 +1317,7 @@
   }
 }
 
-@media (max-width: 36.375rem) {
+@container v2 (max-width: 36.375rem) {
   .v2-board {
     grid-template-columns: minmax(0, 1fr);
     padding: 24px 16px 48px;
