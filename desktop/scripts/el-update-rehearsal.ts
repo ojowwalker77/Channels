@@ -11,7 +11,7 @@ import { startLocalRelay } from "../../scripts/local-relay.ts";
 import { daemonStop } from "../src/daemon-client.ts";
 import { swapAsset, swapScript } from "../src/update-asset.ts";
 import { elEnv, elPlaces, isDaemon, killTree, launchEl, quitEl, until, type Driven, type Left } from "./el-drive.ts";
-import { testSigner } from "./el-minisign.ts";
+import { throwawayKey } from "../../test/minisign-sign.ts";
 import { firstChannel } from "./el-first-run.ts";
 
 const [fromFile, toFile] = process.argv.slice(2).map((f) => path.resolve(f));
@@ -53,7 +53,7 @@ const versionJson = (): string | null => {
 };
 const installedVersion = (): string | null => (mac ? versionJson() : sha(installed) === sha(toFile) ? to : sha(installed) === sha(fromFile) ? from : "neither");
 
-const signer = testSigner();
+const signer = throwawayKey();
 const served: string[] = [];
 const tag = `v${to}`;
 const sums = `${sha(toFile)}  ${asset}\n`;
@@ -114,8 +114,7 @@ try {
   });
   if (!served.includes(`/releases/download/${tag}/${asset}`)) problems.push(`the updater never asked for ${asset}: ${served.join(", ")}`);
   const want = mac && !signed ? "available" : "ready";
-  if (settled.state !== want)
-    problems.push(`the updater ended ${JSON.stringify(settled)}, not ${want}${mac && !signed ? " (an unsigned build must refuse an update it can't check)" : ""}`);
+  if (settled.state !== want) problems.push(`the updater ended ${JSON.stringify(settled)}, not ${want}${mac && !signed ? " (an unsigned build must refuse an update it can't check)" : ""}`);
   else
     console.log(
       mac && !signed

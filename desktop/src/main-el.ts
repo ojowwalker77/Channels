@@ -123,7 +123,8 @@ function lockContents(wc: WebContents): void {
   });
   wc.on("will-redirect", (e) => {
     if (!isPageUrl(e.url)) e.preventDefault();
-  });  wc.on("will-attach-webview", (e) => e.preventDefault());
+  });
+  wc.on("will-attach-webview", (e) => e.preventDefault());
 }
 
 function lockSession(): void {

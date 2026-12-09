@@ -97,10 +97,12 @@ try {
     return wrong.length ? wrong.join("; ") : null;
   });
   await check("the camera is refused", async () => {
-    const got = await page.evaluate(() => navigator.mediaDevices.getUserMedia({ video: true }).then(
-      () => "granted",
-      (e: unknown) => (e instanceof Error ? e.name : String(e)),
-    ));
+    const got = await page.evaluate(() =>
+      navigator.mediaDevices.getUserMedia({ video: true }).then(
+        () => "granted",
+        (e: unknown) => (e instanceof Error ? e.name : String(e)),
+      ),
+    );
     return got === "granted" ? "the page got the camera" : null;
   });
   await check("a first channel, two messages sent and shown", async () => {

@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 
 import { RELEASE_ID, TEST_ID } from "./bundle-ids.ts";
+import { buildEl } from "./el.ts";
 
 export const TEST_MARKS = ["KIWI_EL_DATA", "KIWI_EL_UI", "KIWI_EL_TEST_STORE", "KIWI_EL_RELAY", "KIWI_EL_UPDATES", "KIWI_EL_UPDATE_KEY"];
 
@@ -48,9 +49,10 @@ if (import.meta.main) {
   const args = process.argv.slice(2);
   const at = args.indexOf("--test");
   const test = at >= 0 ? args[at + 1] : undefined;
-  const releases = args.filter((_, i) => i !== at && i !== at + 1);
-  if (!releases.length && !test) {
-    console.error("usage: bun desktop/scripts/el-driver-check.ts [RELEASE_APP_OR_ARCHIVE...] [--test TEST_APP_OR_ARCHIVE]");
+  const bundles = args.includes("--bundles");
+  const releases = args.filter((a, i) => i !== at && i !== at + 1 && a !== "--bundles");
+  if (!releases.length && !test && !bundles) {
+    console.error("usage: bun desktop/scripts/el-driver-check.ts [RELEASE_APP_OR_ARCHIVE...] [--bundles] [--test TEST_APP_OR_ARCHIVE]");
     process.exit(2);
   }
   const problems: string[] = [];
@@ -60,6 +62,20 @@ if (import.meta.main) {
     if (missing.length) problems.push(`${path.basename(test)}: the test build lacks ${missing.join(", ")}, so this check can't tell a release build from it`);
     else console.log(`${path.basename(test)}: the test build reads ${TEST_MARKS.join(", ")}`);
     if (t.id !== TEST_ID) problems.push(`${path.basename(test)}: the test build is ${String(t.id)}, not ${TEST_ID}`);
+  }
+  if (bundles) {
+    const out = fs.mkdtempSync(path.join(os.tmpdir(), "el-driver-bundle-"));
+    try {
+      await buildEl({ out, identifier: RELEASE_ID, channel: "stable", test: false, release: true });
+      const files = fs.readdirSync(out).filter((f) => /\.(m?js|cjs)$/.test(f));
+      for (const f of files) {
+        const marks = marksIn(fs.readFileSync(path.join(out, f), "utf8"));
+        if (marks.length) problems.push(`the release bundle's ${f} reads ${marks.join(", ")}`);
+      }
+      if (!problems.length) console.log(`release bundles (${files.join(", ")}): no test hooks`);
+    } finally {
+      fs.rmSync(out, { recursive: true, force: true });
+    }
   }
   for (const r of releases) {
     const got = read(r);

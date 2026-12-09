@@ -1,5 +1,6 @@
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 
 import { chromium, type Browser, type Page } from "playwright-core";
@@ -45,7 +46,11 @@ export interface Driven {
   child: ChildProcess;
   browser: Browser;
   page: Page;
+  live: () => Promise<Page>;
   output: () => string;
+  bundle: string;
+  data: string;
+  since: number;
 }
 
 const later = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
@@ -76,6 +81,7 @@ const portFile = (userData: string): number | null => {
 };
 
 export async function launchEl(app: ElApp, env: NodeJS.ProcessEnv, userData: string, args: string[] = []): Promise<Driven> {
+  const since = Date.now() - 1_000;
   fs.rmSync(path.join(userData, "DevToolsActivePort"), { force: true });
   const child = spawn(app.exe, ["--remote-debugging-port=0", "--remote-allow-origins=*", ...args], { env, stdio: ["ignore", "pipe", "pipe"] });
   let out = "";
@@ -88,8 +94,18 @@ export async function launchEl(app: ElApp, env: NodeJS.ProcessEnv, userData: str
       return portFile(userData);
     });
     const browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`);
-    const page = await until("the app's page", 60_000, () => browser.contexts().flatMap((c) => c.pages()).find((p) => p.url().startsWith("app:")) ?? null);
-    return { child, browser, page, output: () => out };
+    const live = () =>
+      until(
+        "the app's page",
+        60_000,
+        () =>
+          browser
+            .contexts()
+            .flatMap((c) => c.pages())
+            .find((p) => !p.isClosed() && p.url().startsWith("app:")) ?? null,
+      );
+    const page = await live();
+    return { child, browser, page, live, output: () => out, bundle: app.bundle, data: path.dirname(userData), since };
   } catch (e) {
     killTree(child.pid);
     throw e;
@@ -128,14 +144,54 @@ const commandOf = (pid: number): string => spawnSync("ps", ["-o", "command=", "-
 
 export const isDaemon = (l: Left): boolean => / daemon( |$)/.test(l.command);
 
-export async function quitEl(d: Driven, ms = 30_000): Promise<{ clean: boolean; left: Left[] }> {
+export const mainOf = (tree: readonly Left[]): number | null => tree.filter((l) => l.command.includes("--remote-debugging-port=") && !l.command.includes("--type=")).at(-1)?.pid ?? null;
+
+const REPORTS = path.join(os.homedir(), "Library", "Logs", "DiagnosticReports");
+
+export function crashesSince(d: Pick<Driven, "since" | "data">): string[] {
+  const newer = (dir: string, keep: (name: string) => boolean): string[] => {
+    try {
+      return fs
+        .readdirSync(dir, { recursive: true, encoding: "utf8" })
+        .filter((n) => keep(path.basename(n)))
+        .map((n) => path.join(dir, n))
+        .filter((f) => fs.statSync(f).mtimeMs >= d.since);
+    } catch {
+      // No such folder: nothing crashed into it.
+      return [];
+    }
+  };
+  return [...(process.platform === "darwin" ? newer(REPORTS, (n) => /^(Channels|Electron)[- ].*\.ips$/.test(n)) : []), ...newer(path.join(d.data, "crashes"), (n) => n.endsWith(".dmp"))];
+}
+
+export interface Quit {
+  clean: boolean;
+  how: "Browser.close" | "SIGTERM";
+  left: Left[];
+  crashes: string[];
+}
+
+export async function quitEl(d: Driven, ms = 30_000): Promise<Quit> {
   const tree = d.child.pid ? treeOf(d.child.pid) : [];
-  await d.browser.close().catch(() => {});
+  const main = mainOf(tree.map((pid) => ({ pid, command: commandOf(pid) })));
   const ended = new Promise<void>((r) => (d.child.exitCode !== null || d.child.signalCode !== null ? r() : d.child.once("exit", () => r())));
-  d.child.kill("SIGTERM");
-  const clean = await Promise.race([ended.then(() => true), later(ms).then(() => false)]);
-  await later(1_000);
-  const left = tree
+  const asked = await d.browser
+    .newBrowserCDPSession()
+    .then((cdp) => cdp.send("Browser.close"))
+    .then(() => true)
+    .catch(() => false);
+  let how: Quit["how"] = "Browser.close";
+  let clean = asked && (await Promise.race([ended.then(() => true), later(ms / 2).then(() => false)]));
+  if (!clean) {
+    how = "SIGTERM";
+    if (main) process.kill(main, "SIGTERM");
+    else d.child.kill("SIGTERM");
+    clean = await Promise.race([ended.then(() => true), later(ms / 2).then(() => false)]);
+  }
+  await d.browser.close().catch(() => {});
+  await later(2_000);
+  const strays = d.bundle ? spawnSync("pgrep", ["-f", d.bundle], { encoding: "utf8" }).stdout.split("\n").filter(Boolean).map(Number) : [];
+  const left = [...new Set([...tree, ...strays])]
     .filter((p) => {
       try {
         process.kill(p, 0);
@@ -147,5 +203,5 @@ export async function quitEl(d: Driven, ms = 30_000): Promise<{ clean: boolean; 
     .map((pid) => ({ pid, command: commandOf(pid) }));
   if (!clean) killTree(d.child.pid);
   for (const l of left) if (!isDaemon(l)) killTree(l.pid);
-  return { clean, left };
+  return { clean, how, left, crashes: crashesSince(d) };
 }

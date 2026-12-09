@@ -13,8 +13,15 @@ export async function firstChannel(page: Page, messages: string[]): Promise<void
     await tries("the onboarding's second screen", 10_000, () => probe(() => page.evaluate(clickButton, { name: "continue", within: ".onb:has(.onb-wire)" })));
     await tries("the onboarding closes", 10_000, () => probe(() => page.evaluate(gone, { selector: "dialog.onb" })));
   }
-  await tries("the name field", 60_000, () => probe(() => page.evaluate(fillIn, { selector: 'input[aria-label="Your name"]', value: "Jonatas" })));
-  await tries("Continue", 10_000, () => probe(() => page.evaluate(clickButton, { name: "Continue", within: "body" })));
+  const first = await until("the name field or New channel", 60_000, () =>
+    page.evaluate(() =>
+      document.querySelector('input[aria-label="Your name"]') ? "name" : [...document.querySelectorAll("button")].some((b) => b.textContent?.trim() === "New channel") ? "channel" : null,
+    ),
+  );
+  if (first === "name") {
+    await tries("the name field", 10_000, () => probe(() => page.evaluate(fillIn, { selector: 'input[aria-label="Your name"]', value: "Jonatas" })));
+    await tries("Continue", 10_000, () => probe(() => page.evaluate(clickButton, { name: "Continue", within: "body" })));
+  }
   await tries("New channel", 60_000, () => probe(() => page.evaluate(clickButton, { name: "New channel", within: "body" })));
   await tries("the new channel's name", 10_000, () => probe(() => page.evaluate(fillIn, { selector: '[role="dialog"] input', value: "cold" })));
   await tries("Create channel", 10_000, () => probe(() => page.evaluate(clickButton, { name: "Create channel", within: '[role="dialog"]' })));
