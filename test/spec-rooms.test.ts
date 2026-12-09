@@ -2,6 +2,7 @@ import { beforeAll, describe, expect, test } from "bun:test";
 import { generateIdentity, sign, verify, type Identity } from "@kiwi/core/identity.ts";
 import { GENERAL_ROOM, type Event, type Message } from "@kiwi/core/protocol.ts";
 import { recipients } from "@kiwi/core/receipts.ts";
+import { formatSpec, formatSpecs, planningText } from "@kiwi/core/spec-lines.ts";
 import { findRoom, fold, wireRoom, type ChannelState, type Roster } from "@kiwi/core/state.ts";
 
 const T0 = 1_700_000_000_000;
@@ -124,5 +125,13 @@ describe("an approved spec becomes a room", () => {
     expect(findRoom(s, "export-annotations-as-csv")?.id).toBe("spec-1");
     expect(log.some((m) => m.room !== undefined)).toBe(false);
     expect(s.rejected.size).toBe(0);
+  });
+
+  test("kiwi specs, spec show and the planning brief name the spec's room", async () => {
+    const s = fold(await signedLog([say("ana", "labels out?"), write("lead", 1, SPEC), approve("ana", 1, 2)]), roster, T0);
+    const spec = s.specs.get(1)!;
+    expect(formatSpecs(s)).toStartWith("#1 Export annotations as CSV (#export-annotations-as-csv) · approved");
+    expect(formatSpec(s, spec)).toContain("its room: #export-annotations-as-csv, where its talk and its tasks' threads land");
+    expect(planningText(s, spec)).toContain("kiwi send --to '#export-annotations-as-csv'");
   });
 });
