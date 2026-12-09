@@ -1,4 +1,4 @@
-import { useEffect, useState, useSyncExternalStore } from "react"
+import { useEffect, useRef, useState, useSyncExternalStore } from "react"
 
 import { harnessName } from "@kiwi/app/harness.ts"
 import type { SpawnHarness } from "@kiwi/core/spawn-harnesses.ts"
@@ -12,6 +12,7 @@ import { store } from "~/live/value"
 import type { Actions, Channel } from "~/model"
 import { useActions, useApp, useGo } from "~/nav"
 import { ModelPick } from "~/v2/model-pick"
+import { useTrap } from "~/v2/trap"
 
 const FOLDER_KEY = "kiwi:v2:folder"
 const JOIN_WAIT_MS = 3 * 60_000
@@ -115,6 +116,8 @@ export function NewProjectSheet() {
   const [busy, setBusy] = useState(false)
   const [failed, setFailed] = useState<string | null>(null)
   const close = () => !busy && go({ to: "dialog", dialog: null })
+  const box = useRef<HTMLFormElement>(null)
+  useTrap(box)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape" && !busy) go({ to: "dialog", dialog: null })
@@ -138,10 +141,12 @@ export function NewProjectSheet() {
     }
   }
   return (
-    <div className="v2-scrim is-center" onPointerDown={(e) => e.target === e.currentTarget && close()}>
+    <div className="v2-scrim is-center" onPointerDown={(e) => e.target === e.currentTarget && !name.trim() && close()}>
       <form
+        ref={box}
         className="v2-new"
         role="dialog"
+        aria-modal="true"
         aria-label={t("v2.new.project")}
         onSubmit={(e) => {
           e.preventDefault()
