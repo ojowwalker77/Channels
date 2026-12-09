@@ -541,20 +541,6 @@ export async function startDaemon(dir = home(), opts: DaemonOptions = {}): Promi
     }
   };
 
-  let revivedAt = 0;
-  const reviveNow = (force = false): void => {
-    if (!force && Date.now() - revivedAt < REVIVE_EVERY_MS) return;
-    revivedAt = Date.now();
-    void import("../headless/registry.ts")
-      .then(({ revive }) => {
-        const r = revive();
-        for (const one of r.started) process.stderr.write(`kiwi daemon: started ${one}'s headless agent again\n`);
-      })
-      .catch(() => {
-        // Revive errors must not disrupt the daemon tick loop.
-      });
-  };
-
   const opened = (seat: Seat, presence: (p: PresenceFields) => Promise<void>, mark: (seq: number) => boolean, probe: (ms: number) => Promise<Probe | null>): void => {
     if (seats.get(seat.key) !== seat || seat.ctl.signal.aborted) return;
     seat.mark = mark;
@@ -571,14 +557,6 @@ export async function startDaemon(dir = home(), opts: DaemonOptions = {}): Promi
     seat.marked = 0;
     flushMark(seat);
     tell(seat, { event: "open" });
-    void import("../headless/registry.ts")
-      .then(({ clearClaim }) => {
-        clearClaim(seat.alias, seat.agent);
-        reviveNow(true);
-      })
-      .catch(() => {
-        // Clearing stale claims on reconnect is best-effort.
-      });
   };
 
   const seatFor = async (alias: string, agent: string, waiting: Waiting): Promise<Seat> => {
@@ -1146,6 +1124,17 @@ export async function startDaemon(dir = home(), opts: DaemonOptions = {}): Promi
     sampleRunning(dir);
   };
   sampleNow();
+  let revivedAt = 0;
+  const reviveNow = (): void => {
+    if (Date.now() - revivedAt < REVIVE_EVERY_MS) return;
+    revivedAt = Date.now();
+    void import("../headless/registry.ts")
+      .then(({ revive }) => {
+        const r = revive();
+        for (const one of r.started) process.stderr.write(`kiwi daemon: started ${one}'s headless agent again\n`);
+      })
+      .catch(() => {});
+  };
   reviveNow();
   const tick = setInterval(() => {
     pruneNow();

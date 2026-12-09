@@ -57,10 +57,7 @@ function heldOrDie(change: HoldChange, seat: HeadlessSeat): Effect.Effect<void, 
   }
 }
 
-function isFatal(err: unknown): boolean {
-  if (err instanceof SeatHoldError || isAnswer(err)) return true;
-  return err instanceof Error && err.message.includes(" has no key in ");
-}
+const isFatal = (err: unknown): boolean => err instanceof SeatHoldError || isAnswer(err);
 
 function retryDelay(fails: number): number {
   return Math.min(RETRY_MAX_MS, RETRY_FIRST_MS * 2 ** Math.max(0, fails - 1));

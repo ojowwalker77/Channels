@@ -75,15 +75,11 @@ describe("T116: kiwi run survives relay drops, stops children on exit, and has n
     await env.until(() => env!.runnerPid(coord.handle) === null && env!.liveAgents(coord.handle).length === 0, "second death");
 
     await env.revive();
-    const thirdRunner = await env.until(
-      () => {
-        const p = env!.runnerPid(coord.handle);
-        return p !== null && p !== secondRunner ? p : null;
-      },
-      "second revive without 60s blackout",
-      10_000,
-    );
-    const thirdAgent = await env.until(() => env!.liveAgents(coord.handle).find((p) => p !== secondAgent), "second revived agent", 10_000);
+    const thirdRunner = await env.until(() => {
+      const p = env!.runnerPid(coord.handle);
+      return p !== null && p !== secondRunner ? p : null;
+    }, "second revive without 60s blackout");
+    const thirdAgent = await env.until(() => env!.liveAgents(coord.handle).find((p) => p !== secondAgent), "second revived agent");
     expect(thirdRunner).not.toBe(secondRunner);
     expect(thirdAgent).not.toBe(secondAgent);
   });
