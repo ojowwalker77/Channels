@@ -78,3 +78,15 @@ test.if(!!node)("an index Bun wrote opens under Node, and the one Node writes ba
   expect(back?.search("archive", ["room-a"], 10).map((h) => h.seq)).toEqual([9, 1]);
   expect(back?.count()).toBe(4);
 });
+
+test.if(!!node)("search runs in a worker_threads Worker on node:sqlite, as in the Electron build", async () => {
+  const built = await Promise.all([
+    Bun.build({ entrypoints: [join(import.meta.dir, "..", "desktop", "src", "search-worker-el.ts")], outdir: dir, naming: "search.mjs", target: "node", format: "esm" }),
+    Bun.build({ entrypoints: [join(import.meta.dir, "fixtures", "search-node.ts")], outdir: dir, naming: "search-node.mjs", target: "node", format: "esm" }),
+  ]);
+  expect(built.every((b) => b.success)).toBe(true);
+  const run = spawnSync(node?.bin ?? "node", [join(dir, "search-node.mjs"), join(dir, "search.mjs"), join(dir, "node-search.idx")], { env: { ...process.env, ...node?.env }, encoding: "utf8" });
+  expect(run.stderr).toBe("");
+  expect(JSON.parse(run.stdout)).toEqual({ hits: 20 });
+  expect(existsSync(join(dir, "node-search.idx"))).toBe(true);
+});
