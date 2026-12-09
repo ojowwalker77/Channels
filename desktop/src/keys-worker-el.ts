@@ -3,7 +3,7 @@ import { fileURLToPath } from "node:url";
 import { parentPort } from "node:worker_threads";
 
 import { installKeysShim, type ToWorker } from "./keys-shim.ts";
-import { nodeSearchWorker } from "./search-host.ts";
+import { nodeSearchWorker } from "./search-worker-node.ts";
 import { useSearchSpawn } from "./search-spawn.ts";
 
 const port = parentPort;

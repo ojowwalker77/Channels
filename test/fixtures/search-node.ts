@@ -1,7 +1,8 @@
 import type { Message } from "@kiwi/core/protocol.ts";
 import type { Roster } from "@kiwi/core/state.ts";
 
-import { nodeSearchWorker, SearchHost } from "../../desktop/src/search-host.ts";
+import { SearchHost } from "../../desktop/src/search-host.ts";
+import { nodeSearchWorker } from "../../desktop/src/search-worker-node.ts";
 
 const [worker, file] = process.argv.slice(2);
 if (!worker || !file) throw new Error("usage: search-node <search.mjs> <index file>");
