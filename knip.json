@@ -32,7 +32,7 @@
   ],
   "workspaces": {
     ".": {
-      "entry": ["scripts/*.ts", "test/**/*.test.ts", "test/owner-cli.ts", "test/fixtures/home-probe.ts", "test/fixtures/launcher-wait.ts", "test/fixtures/place-quit.ts", "test/fixtures/owned-run.ts", "test/fixtures/owned-daemon.ts", "ios/engine/main.ts", "ios/scripts/*.ts", "android/scripts/*.ts"],
+      "entry": ["scripts/*.ts", "test/**/*.test.ts", "test/owner-cli.ts", "test/fixtures/home-probe.ts", "test/fixtures/launcher-wait.ts", "test/fixtures/place-quit.ts", "test/fixtures/owned-run.ts", "test/fixtures/owned-daemon.ts", "test/fixtures/sqlite-cross.ts", "ios/engine/main.ts", "ios/scripts/*.ts", "android/scripts/*.ts"],
       "project": ["src/**/*.ts", "scripts/**/*.ts", "test/**/*.ts", "ios/**/*.ts", "android/**/*.ts"],
       "ignoreUnresolved": ["src/cli/main.ts", "src/relay/bun.ts"]
     },
@@ -53,7 +53,7 @@
       "project": ["src/**/*.ts"]
     },
     "desktop": {
-      "entry": ["src/main-eb.ts", "src/preload-eb.ts", "src/main-el.ts", "src/preload-el.ts", "src/keys-worker.ts", "src/message-box-worker.ts", "src/search-worker.ts", "scripts/*.ts", "electrobun.config.ts"],
+      "entry": ["src/main-eb.ts", "src/preload-eb.ts", "src/main-el.ts", "src/preload-el.ts", "src/keys-worker.ts", "src/keys-worker-el.ts", "src/message-box-worker.ts", "src/search-worker.ts", "src/search-worker-el.ts", "scripts/*.ts", "electrobun.config.ts"],
       "project": ["src/**/*.ts", "scripts/**/*.ts"]
     },
     "ui": {

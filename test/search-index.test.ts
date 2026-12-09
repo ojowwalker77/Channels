@@ -12,6 +12,10 @@ import type { FoldInputs, SearchAsk, SearchOp, SearchReply } from "../desktop/sr
 import { bunSearchWorker, SearchHost, type SearchWorker } from "../desktop/src/search-host.ts";
 import { SearchIndex, type IndexStamp } from "../desktop/src/search-index.ts";
 import { openIndex, sealIndex } from "../desktop/src/search-store.ts";
+import { bunSql } from "../desktop/src/sqlite-bun.ts";
+import { useSql } from "../desktop/src/sqlite.ts";
+
+useSql(bunSql);
 
 const dir = mkdtempSync(join(tmpdir(), "kiwi-search-"));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
