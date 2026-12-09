@@ -106,6 +106,7 @@ async function stageApp(): Promise<void> {
 
 function stageResources(): void {
   fs.mkdirSync(resources, { recursive: true });
+  fs.writeFileSync(path.join(resources, "version.json"), JSON.stringify({ identifier, version, channel: shell.channel }));
   const kiwi = path.join(stage, exe);
   must("bun", [path.join(root, "scripts", "build-cli.ts"), "--target", bunTarget, "--outfile", kiwi], `building kiwi for ${bunTarget}`);
   if (target === "mac") {
