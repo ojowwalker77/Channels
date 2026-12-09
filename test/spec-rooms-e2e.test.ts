@@ -34,10 +34,10 @@ describe("an approved spec becomes a room, end to end", () => {
     const { messages } = await ch.history(0);
     const roster = (await ch.members()) as unknown as Roster;
     const state = fold(messages, roster, Date.now());
-    expect(state.specs.get(ask)?.room).toBe(`spec-${ask}`);
-    expect(state.rooms.get(`spec-${ask}`)?.name).toBe("export-the-board-as-csv");
-    expect(state.roomOf.get(said)).toBe(`spec-${ask}`);
-    expect(state.roomOf.get(answer.seq)).toBe(`spec-${ask}`);
-    expect(messages.every((m) => !m.room?.startsWith("spec-"))).toBe(true);
+    expect(state.specs.get(ask)?.room).toBe(`spec:${ask}`);
+    expect(state.rooms.get(`spec:${ask}`)?.name).toBe("export-the-board-as-csv");
+    expect(state.roomOf.get(said)).toBe(`spec:${ask}`);
+    expect(state.roomOf.get(answer.seq)).toBe(`spec:${ask}`);
+    expect(messages.every((m) => m.room === undefined)).toBe(true);
   });
 });

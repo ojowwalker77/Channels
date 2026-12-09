@@ -135,12 +135,14 @@ export class SessionMessaging extends SessionListen {
       if (opts.dm && (to?.length !== 1 || to[0] === this.me || !state.members.get(to[0]!)?.active)) return yield* new Rejected("a direct message goes to exactly one other member: --to @name");
       const inThread = !!opts.re?.length;
       const me = state.members.get(this.me);
-      const parentPlace = inThread ? state.placeOf.get(opts.re![0]!) : undefined;
-      const toMain = !opts.ev && (room ?? GENERAL_ROOM) === GENERAL_ROOM && (inThread ? parentPlace?.kind !== "task" && parentPlace?.kind !== "dm" : opts.task === undefined && !opts.dm);
-      if (state.mainLeadOnly && toMain && me && !isPerson(me) && this.me !== state.lead && !opts.esc && !opts.permission) return yield* new Rejected(MAIN_LEAD_ONLY);
       const wire = wireRoom(state, room);
-      const aboutSpec = wire.spec !== undefined && !inThread && opts.task === undefined ? { re: [wire.spec] } : {};
-      const sending = { ...opts, to, room: wire.room, ...aboutSpec, ...(inThread ? { task: undefined, dm: undefined } : {}) };
+      const aboutSpec = wire.spec !== undefined && !inThread && opts.task === undefined ? wire.spec : undefined;
+      const thread = inThread ? opts.re![0]! : aboutSpec;
+      const parentPlace = thread !== undefined ? state.placeOf.get(thread) : undefined;
+      const toMain =
+        !opts.ev && (wire.room ?? GENERAL_ROOM) === GENERAL_ROOM && (thread !== undefined ? parentPlace?.kind !== "task" && parentPlace?.kind !== "dm" : opts.task === undefined && !opts.dm);
+      if (state.mainLeadOnly && toMain && me && !isPerson(me) && this.me !== state.lead && !opts.esc && !opts.permission) return yield* new Rejected(MAIN_LEAD_ONLY);
+      const sending = { ...opts, to, room: wire.room, ...(aboutSpec !== undefined ? { re: [aboutSpec] } : {}), ...(inThread ? { task: undefined, dm: undefined } : {}) };
       const seq = yield* this.ch.fx.send(body, { ...sending, wake: wakeList(state, this.me, sending) });
       return seq;
     },

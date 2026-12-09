@@ -18,8 +18,10 @@ export function findRoom(state: ChannelState, nameOrId: string): Frozen<Room | n
 
 const SLUG_RE = /[^a-z0-9]+/g;
 
-export function specRoom(rooms: ReadonlyMap<string, Room>, spec: Pick<Spec, "ask" | "text">, head: Pick<AskHead, "goal" | "words"> | undefined, by: string, at: number, seq: number): Room {
-  const id = rooms.has(`spec-${spec.ask}`) ? `spec-${spec.ask}-${seq}` : `spec-${spec.ask}`;
+export const specRoomId = (ask: number): string => `spec:${ask}`;
+
+export function specRoom(rooms: ReadonlyMap<string, Room>, spec: Pick<Spec, "ask" | "text">, head: Pick<AskHead, "goal" | "words"> | undefined, by: string, at: number): Room {
+  const id = specRoomId(spec.ask);
   const slug =
     specTitle(spec, head)
       .toLowerCase()

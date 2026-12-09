@@ -102,7 +102,7 @@ export function planningText(state: ChannelState, spec: Frozen<Spec>, mc = "kiwi
   return [
     `Spec #${spec.ask} “${inlineText(specTitle(spec, state.askHeads.get(spec.ask)), 120)}” is approved and you're free, so it's yours to start. ${why}`,
     `Read it with \`${mc} spec show ${spec.ask}\`. Split what's left into tasks filed under it (\`${mc} task add "…" --ask ${spec.ask}\`), each small enough for one session, take the first with \`${mc} task start T…\`, and leave the rest open: free agents take them by themselves.`,
-    ...(roomName(state, spec) ? [`Talk about it in its room, #${roomName(state, spec)}: \`${mc} send --to '#${roomName(state, spec)}' "…"\`. Its tasks' threads land there too.`] : []),
+    ...(spec.room && roomName(state, spec) ? [`Talk about it in its room, #${roomName(state, spec)}: \`${mc} send --to '#${spec.room}' "…"\`. Its tasks' threads land there too.`] : []),
     `Work to the approved spec. When a box under Done when is proven, tick it with \`${mc} spec tick ${spec.ask} "words of its line"\`. Anything outside the spec is a change to it: edit it with \`${mc} spec write ${spec.ask} --file spec.md\` and a person approves the change, or comment with \`${mc} spec comment ${spec.ask} "…" --on "the line"\`.`,
   ].join("\n\n");
 }
