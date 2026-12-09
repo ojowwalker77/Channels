@@ -8,6 +8,9 @@ export type SeatHarness = NonNullable<SeatRecord["harness"]>;
 const HARNESSES: readonly SeatHarness[] = ["claude", "codex", "gemini", "cursor", "grok", "opencode", "kimi", "mimo", "grok-bot", "pi", "zcode", "agy", "mcode"];
 
 export const SEAT_TOKEN = "KIWI_SEAT_TOKEN";
+export const HEADLESS = "KIWI_HEADLESS";
+
+export const inHeadless = (env: Record<string, string | undefined> = process.env): boolean => env[HEADLESS] === "1" && !!env[SEAT_TOKEN];
 
 type Env = Record<string, string | undefined>;
 
