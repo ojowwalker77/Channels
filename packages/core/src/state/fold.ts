@@ -35,7 +35,7 @@ import { cancelledWithSpec, closesOnItsOwn, foldSpec, noteSpecComment, specGate 
 import { backToReview, checkChangeRefusal, closeCancelled, landingTouchedByAsk, landingTouchedByClose, taskId } from "./tasks.ts";
 import { linkSafe, prKey, releasesFrom, repoKey, runKey } from "./github.ts";
 import { reposOf } from "./repos.ts";
-import { roomName } from "./rooms.ts";
+import { roomName, specRoom } from "./rooms.ts";
 import { settle, type LeftLine } from "./leases.ts";
 import { nudge, QUIET_MS, roll, rolled, tick, timedStep, waitEndedBy, wakeGot, type ClockView } from "./clocks.ts";
 
@@ -492,12 +492,26 @@ export function cursor(
   const secret = shown<string, SecretRoom>(from?.secret?.map(([id, r]): [string, SecretRoom] => [id, { ...r }]));
   for (const r of ahead(roomsFloor)?.list ?? []) {
     const name = roomName(r.name);
-    if (!ROOM_ID_RE.test(r.id) || !name || (rooms.size >= MAX_ROOMS && !rooms.has(r.id))) continue;
+    if (!ROOM_ID_RE.test(r.id) || !name || ([...rooms.values()].filter((x) => x.spec === undefined).length >= MAX_ROOMS && !rooms.has(r.id))) continue;
     rooms.set(r.id, { ...(rooms.get(r.id) ?? known.get(r.id) ?? { id: r.id, createdBy: null, at: 0 }), name });
   }
   for (const [id, r] of known) if (!rooms.has(id)) rooms.set(id, r);
-  const nameTaken = (name: string, except?: string) => [...rooms.values()].some((r) => r.id !== except && !r.members && r.name.toLowerCase() === name.toLowerCase());
+  const nameTaken = (name: string, except?: string) => [...rooms.values()].some((r) => r.id !== except && !r.members && r.spec === undefined && r.name.toLowerCase() === name.toLowerCase());
   const roomOf = shown<number, string>(from?.roomOf);
+  const openSpecRoom = (ask: number, by: string, at: number, seq: number) => {
+    const spec = specs.get(ask);
+    if (!spec || spec.room) return;
+    const room = specRoom(rooms, spec, askHeads.get(ask), by, at, seq);
+    rooms.set(room.id, room);
+    specs.set(ask, { ...spec, room: room.id });
+  };
+  const specRoomOf = (m: Message, parent: number | undefined): string | undefined => {
+    const parentPlace = parent !== undefined ? placeOf.get(parent) : undefined;
+    const task = parentPlace?.kind === "task" ? parentPlace.task : parent === undefined && m.task !== undefined ? m.task : undefined;
+    const talk = parent === undefined ? undefined : specs.has(parent) ? parent : [...specs.values()].find((s) => s.comments?.some((c) => c.seq === parent))?.ask;
+    const ask = task !== undefined ? tasks.get(task)?.ask : talk;
+    return ask === undefined ? undefined : specs.get(ask)?.room;
+  };
   const placeOf = shown<number, Place>(from?.placeOf);
   const lineLeft: [number, number][] = [];
   const lastEnds = (ends: [number, number][]): Map<number, number> => {
@@ -753,7 +767,8 @@ export function cursor(
       }
       if (m.kind !== "event") {
         const parent = earlierParent(m);
-        const room = (parent !== undefined ? roomOf.get(parent) : undefined) ?? m.room ?? GENERAL_ROOM;
+        const said = (parent !== undefined ? roomOf.get(parent) : undefined) ?? m.room ?? GENERAL_ROOM;
+        const room = said === GENERAL_ROOM ? (specRoomOf(m, parent) ?? said) : said;
         if (!rooms.has(room)) {
           trust.set(m.seq, "refused");
           rejected.set(m.seq, `no room ${room}`);
@@ -1016,6 +1031,7 @@ export function cursor(
         const boxes = !why && ev.op === "spec.set" && before !== undefined ? newlyTicked(before, ev.text) : 0;
         if (boxes) dutyNote({ kind: "ticked", ask: ev.ask, boxes, seq: m.seq });
         if (why) reject(why);
+        else if (ev.op === "spec.approve") openSpecRoom(ev.ask, m.from, at, m.seq);
         else if (ev.op === "spec.delete" || (ev.op === "spec.result" && ev.verdict === "dropped"))
           for (const t of cancelledWithSpec({ tasks }, ev.ask)) closeCancelled(t, { seq: m.seq, by: m.from, at, closed: closedNote }, `cancelled with #${ev.ask}'s spec`);
         else closeOnItsOwn(ev.ask, m, at);
