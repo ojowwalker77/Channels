@@ -24,6 +24,7 @@ import { loadRex, useRex } from "~/theme/rex"
 import { activeTheme, wantsRex } from "~/theme/themes"
 import { closeFocused } from "~/panes/store"
 import { v2Wanted } from "~/v2/flag"
+import { useNoMatch } from "~/start/no-match"
 
 const Settings = later(() => import("~/settings/settings").then((m) => m.Settings))
 const FirstRun = later(() => import("~/start/first-run").then((m) => m.FirstRun))
@@ -64,6 +65,7 @@ export function Root(props: RootProps) {
 
 function Shown({ app, nav, go, broken }: RootProps) {
   const [v2] = useState(v2Wanted)
+  const missed = useNoMatch()
   const [toasts, toast, dismissToast] = useToasts()
   const ctx = useMemo(() => ({ app, nav, go, toast }), [app, nav, go, toast])
   const latest = useRef(app)
@@ -97,9 +99,9 @@ function Shown({ app, nav, go, broken }: RootProps) {
     [go, togglePalette, app.actions]
   )
   useHistoryKeys(go, !!nav.modal)
-  useTheme(app)
+  useTheme(app, v2)
 
-  if (!app.account || app.signIn?.stage === "sign-in")
+  if (!app.account || app.signIn?.stage === "sign-in" || (v2 && (app.enrolling || missed)))
     return (
       <Parts ctx={ctx}>
         <ActContext value={act}>
@@ -277,7 +279,7 @@ function usePaletteKey(toggle: () => void) {
   }, [toggle])
 }
 
-function useTheme(app: App) {
+function useTheme(app: App, v2: boolean) {
   const { theme, reduceMotion, darkTheme, lightTheme, customThemes } = app.prefs
   const systemDark = useSystemDark()
   const preview = usePreview()
@@ -289,11 +291,17 @@ function useTheme(app: App) {
   const active = useMemo(() => activeTheme({ theme, darkTheme, lightTheme, customThemes }, systemDark, rex), [theme, darkTheme, lightTheme, customThemes, systemDark, rex])
   useLayoutEffect(() => {
     const root = document.documentElement
-    const mode = preview?.appearance ?? theme
-    if (mode === "system") delete root.dataset.theme
-    else root.dataset.theme = mode
-    applyTheme(colorsOf(preview ?? active))
-    if (reduceMotion) root.dataset.motion = "reduced"
-    else delete root.dataset.motion
-  }, [theme, reduceMotion, active, preview])
+    if (v2) root.dataset.ui = "v2"
+    const apply = () => {
+      const mode = preview?.appearance ?? theme
+      if (mode === "system") delete root.dataset.theme
+      else root.dataset.theme = mode
+      applyTheme(v2 ? null : colorsOf(preview ?? active))
+      if (reduceMotion) root.dataset.motion = "reduced"
+      else delete root.dataset.motion
+    }
+    if (!v2) return apply()
+    const frame = requestAnimationFrame(apply)
+    return () => cancelAnimationFrame(frame)
+  }, [theme, reduceMotion, active, preview, v2])
 }

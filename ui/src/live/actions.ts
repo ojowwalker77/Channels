@@ -9,6 +9,7 @@ import { createPerson, bridge, secrets } from "@kiwi/secrets/secrets.ts"
 import { t } from "~/i18n/i18n"
 import { announce } from "~/kit/toasts"
 import { loadPicture } from "~/live/pictures"
+import { noteStart } from "~/live/lead-start"
 import { appCan } from "~/live/app-can"
 import { setNewMemberPowers, setNewMemberScopes } from "~/live/defaults"
 import { deleteTheme, saveTheme, setPrefs } from "~/live/prefs"
@@ -215,7 +216,12 @@ export function makeActions(): Actions {
       }),
     exportHistory: async (code, kind) => (await manage()).exportHistory(code, kind),
     startCoordinator: async (code, pick) => {
-      await (await import("~/live/coordinator")).startCoordinator(code, pick)
+      const id = crypto.randomUUID()
+      noteStart(code, id)
+      await (await import("~/live/coordinator")).startCoordinator(code, pick, id)
+    },
+    cancelCoordinator: async (code) => {
+      await (await import("~/live/coordinator")).cancelStart(code)
     },
     setFact: (code, key, value) =>
       attempt(t("live.actions.not.changed"), async () => {
@@ -271,11 +277,16 @@ export function makeActions(): Actions {
     newChannel: async (title) => (await joining()).newChannel(title),
     inviteInfo: async (typed) => (await joining()).lookUpInvite(typed),
     joinChannel: async (typed, name) => (await joining()).joinChannel(typed, name),
-    setName: (name) =>
-      attempt(t("live.actions.name.not.saved"), async () => {
+    setName: async (name) => {
+      try {
         if (secrets().person) throw new Error(t("live.actions.name.stays"))
         await createPerson(name.trim())
-      }),
+        return true
+      } catch (err) {
+        announce(t("live.run.failed", { what: t("live.actions.name.not.saved"), why: say(err) }), "error")
+        return false
+      }
+    },
     setPrefs,
     setMute: (code, room, on) => void rare().then((r) => r.setMute(code, room, on)),
     searchOlder: (code, query, before) => import("~/live/older").then((o) => o.searchOlder(code, query, before)),
