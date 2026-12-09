@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
+import { icoOf } from "../desktop/scripts/ico.ts";
 import { appBun } from "../desktop/src/cli.ts";
 import { unpacked } from "../desktop/src/search-spawn.ts";
 import { secretToolPath } from "../desktop/src/secret-tool.ts";
@@ -21,5 +22,22 @@ describe("the packed Electron app", () => {
   test("names Bun as the CLI's runtime only when the app itself runs on Bun", () => {
     expect(appBun("/Applications/Channels.app/Contents/MacOS/bun", "darwin", {})).toBe(process.versions.bun ? "/Applications/Channels.app/Contents/MacOS/bun" : null);
     expect(appBun("/x/bun", "linux", { APPIMAGE: "/x/Channels.AppImage" })).toBeNull();
+  });
+});
+
+describe("the Windows icon", () => {
+  test("is an ICO that holds each PNG as it is, with 256 written as 0", () => {
+    const small = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1]);
+    const big = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 2, 3]);
+    const ico = icoOf([
+      { size: 16, data: small },
+      { size: 256, data: big },
+    ]);
+    const view = new DataView(ico.buffer);
+    expect([view.getUint16(0, true), view.getUint16(2, true), view.getUint16(4, true)]).toEqual([0, 1, 2]);
+    expect([ico[6], ico[7], view.getUint16(6 + 6, true), view.getUint32(6 + 8, true), view.getUint32(6 + 12, true)]).toEqual([16, 16, 32, 5, 38]);
+    expect([ico[22], ico[23], view.getUint32(22 + 8, true), view.getUint32(22 + 12, true)]).toEqual([0, 0, 6, 43]);
+    expect([...ico.subarray(38, 43)]).toEqual([...small]);
+    expect([...ico.subarray(43)]).toEqual([...big]);
   });
 });

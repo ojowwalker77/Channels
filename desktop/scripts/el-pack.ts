@@ -12,11 +12,12 @@ import pkg from "../package.json" with { type: "json" };
 import { JOIN_SCHEME } from "../src/deep-links.ts";
 import { MB, mb, sizeOf } from "./eb-app.ts";
 import { makeDmg } from "./eb-dmg.ts";
+import { icoOf } from "./ico.ts";
 import { RELEASE_ID, TEST_ID } from "./bundle-ids.ts";
 import { buildEl, DEV_BUILD, type ElBuild } from "./el.ts";
 import { appImageName, type LinuxArch } from "./linux-files.ts";
 
-export const BUDGET = { app: 300 * MB, archive: 160 * MB };
+const BUDGET = { app: 300 * MB, archive: 160 * MB };
 
 type Target = "mac" | "linux" | "win";
 type Arch = "x64" | "arm64";
@@ -131,6 +132,14 @@ function stageResources(): void {
   }
 }
 
+const ICO_SIZES = [16, 24, 32, 48, 64, 128, 256];
+
+function windowsIcon(): string {
+  const file = path.join(stage, "icon.ico");
+  fs.writeFileSync(file, icoOf(ICO_SIZES.map((size) => ({ size, data: fs.readFileSync(path.join(desktop, "build", "icons", `${size}x${size}.png`)) }))));
+  return file;
+}
+
 const fuses = {
   runAsNode: false,
   enableCookieEncryption: true,
@@ -151,6 +160,7 @@ function config(): Configuration {
     copyright: "Copyright © Kiwi Init",
     electronVersion: pkg.devDependencies.electron,
     directories: { app: appDir, output: out, buildResources: path.join(desktop, "build") },
+    compression: "maximum",
     npmRebuild: false,
     nodeGypRebuild: false,
     asar: true,
@@ -178,7 +188,7 @@ function config(): Configuration {
       artifactName: appImageName(version, linuxArch),
       desktop: { entry: { Name: "Channels", StartupWMClass: "Channels", ...(kind === "release" ? { MimeType: `x-scheme-handler/${JOIN_SCHEME};` } : {}) } },
     },
-    win: { target: [{ target: "nsis", arch }], artifactName: "Channels-Setup.exe" },
+    win: { target: [{ target: "nsis", arch }], artifactName: "Channels-Setup.exe", icon: target === "win" ? windowsIcon() : null },
     nsis: { oneClick: true, perMachine: false },
   };
 }
@@ -244,7 +254,7 @@ await stageApp();
 stageResources();
 fs.rmSync(out, { recursive: true, force: true });
 const platform = target === "mac" ? Platform.MAC : target === "win" ? Platform.WINDOWS : Platform.LINUX;
-await build({ targets: platform.createTarget(), config: config() });
+await build({ targets: platform.createTarget(), config: config(), publish: "never" });
 const app = unpackedApp();
 const archives = target === "mac" ? macArchives(app) : target === "win" ? winArchive() : [path.join(out, appImageName(version, arch))];
 const problems = await checkFuses(app);
@@ -254,7 +264,11 @@ if (target === "mac") {
   must("codesign", ["--verify", "--deep", "--strict", app], "verifying the app's signature");
   if (notarizing) must("spctl", ["--assess", "--type", "execute", app], "Gatekeeper on the app");
 }
-const rows: [string, number, number][] = [[`${path.basename(app)} on disk`, sizeOf(app), BUDGET.app], ...archives.map((f): [string, number, number] => [path.basename(f), sizeOf(f), BUDGET.archive])];
+const installed = target === "linux" ? (archives[0] ?? app) : app;
+const rows: [string, number, number][] = [
+  [`${path.basename(installed)} as installed`, sizeOf(installed), BUDGET.app],
+  ...archives.map((f): [string, number, number] => [path.basename(f), sizeOf(f), BUDGET.archive]),
+];
 for (const [what, bytes, limit] of rows) {
   console.log(`${mb(bytes).padStart(9)}  ${what}  (budget ${mb(limit)}: ${bytes > limit ? "OVER" : "ok"})`);
   if (bytes > limit) problems.push(`${what} is ${mb(bytes)}, over its ${mb(limit)} budget`);
