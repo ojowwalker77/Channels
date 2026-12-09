@@ -1169,7 +1169,7 @@
 
 .v2-role-row {
   display: grid;
-  grid-template-columns: 1fr 136px 108px;
+  grid-template-columns: 1fr 160px;
   align-items: center;
   gap: 6px;
   min-height: var(--c-row);
@@ -1201,6 +1201,26 @@
 
 .v2-role-pick {
   cursor: pointer;
+}
+
+.v2-model-pick {
+  display: grid;
+  grid-template-columns: 1fr 104px;
+  gap: 6px;
+}
+
+.v2-model-pick > :only-child {
+  grid-column: 1 / -1;
+}
+
+.v2-role-kit {
+  padding: 0 var(--c-label-pad) 6px;
+}
+
+.v2-new-field .v2-role-pick {
+  height: 32px;
+  padding: 0 10px;
+  border-radius: var(--c-r9);
 }
 
 .v2-role-model::placeholder {

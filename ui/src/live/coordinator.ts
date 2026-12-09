@@ -19,6 +19,7 @@ export interface CoordinatorPick {
   folder: string
   harness: SpawnHarness
   model?: string
+  effort?: string
 }
 
 async function startHere(start: AgentStart): Promise<AgentStarted> {
@@ -92,7 +93,17 @@ export async function startCoordinator(code: string, pick: CoordinatorPick): Pro
   const invite = await run.ch.mintInvite({ handle, nick, ...(lead ? { persona: lead } : {}) })
   const nonce = peekInvite(invite)?.nonce
   if (!nonce) throw new Error(t("v2.start.failed"))
-  const started = await startHere({ code, handle, folder: pick.folder, invite, harness: pick.harness, nick, relay: relayUrl(), ...(pick.model ? { model: pick.model } : {}) })
+  const started = await startHere({
+    code,
+    handle,
+    folder: pick.folder,
+    invite,
+    harness: pick.harness,
+    nick,
+    relay: relayUrl(),
+    ...(pick.model ? { model: pick.model } : {}),
+    ...(pick.effort ? { effort: pick.effort } : {}),
+  })
   void admitOurs(code, handle, nonce).catch(() => {})
   return started
 }

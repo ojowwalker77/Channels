@@ -6,10 +6,11 @@ import type { SpawnHarness } from "@kiwi/core/spawn-harnesses.ts"
 import { t } from "~/i18n/i18n"
 import { autofocus, cx } from "~/kit/bits"
 import { Icon } from "~/kit/icons"
-import { spawnChoices } from "~/live/harness-rows"
+import { kitOf, spawnChoices } from "~/live/harness-rows"
 import { store } from "~/live/value"
 import type { Actions, Channel } from "~/model"
 import { useActions, useApp, useGo } from "~/nav"
+import { ModelPick } from "~/v2/model-pick"
 
 const FOLDER_KEY = "kiwi:v2:folder"
 const JOIN_WAIT_MS = 3 * 60_000
@@ -45,11 +46,12 @@ function keepFolder(folder: string): void {
 interface Pick {
   folder: string
   harness: SpawnHarness
-  model: string
+  model?: string
+  effort?: string
 }
 
 function usePick(): [Pick, (p: Partial<Pick>) => void] {
-  const [pick, setPick] = useState<Pick>(() => ({ folder: lastFolder(), harness: "claude", model: "" }))
+  const [pick, setPick] = useState<Pick>(() => ({ folder: lastFolder(), harness: "claude" }))
   return [pick, (p) => setPick((was) => ({ ...was, ...p }))]
 }
 
@@ -57,7 +59,7 @@ async function startOn(actions: Actions, code: string, pick: Pick): Promise<void
   keepFolder(pick.folder.trim())
   mark(code, { kind: "starting" })
   try {
-    await actions.startCoordinator(code, { folder: pick.folder.trim(), harness: pick.harness, ...(pick.model.trim() ? { model: pick.model.trim() } : {}) })
+    await actions.startCoordinator(code, { folder: pick.folder.trim(), harness: pick.harness, ...(pick.model ? { model: pick.model } : {}), ...(pick.effort ? { effort: pick.effort } : {}) })
   } catch (err) {
     mark(code, { kind: "failed", why: err instanceof Error ? err.message : String(err) })
   }
@@ -65,6 +67,7 @@ async function startOn(actions: Actions, code: string, pick: Pick): Promise<void
 
 function CoordinatorFields({ pick, set }: { pick: Pick; set: (p: Partial<Pick>) => void }) {
   const { app } = useApp()
+  const kit = kitOf(app.harnesses, pick.harness)
   return (
     <>
       <label className="v2-new-field">
@@ -84,20 +87,20 @@ function CoordinatorFields({ pick, set }: { pick: Pick; set: (p: Partial<Pick>) 
               className={cx("v2-segment", pick.harness === id && "is-on")}
               disabled={!installed}
               title={installed ? undefined : t("v2.agents.missing", { harness: harnessName(id) })}
-              onClick={() => set({ harness: id })}
+              onClick={() => set({ harness: id, model: undefined, effort: undefined })}
             >
               {harnessName(id)}
             </button>
           ))}
         </div>
-        <input
-          aria-label={t("v2.agents.model", { role: t("v2.agents.coordinator") })}
-          autoComplete="off"
-          spellCheck={false}
-          placeholder={t("v2.agents.model.default")}
-          value={pick.model}
-          onChange={(e) => set({ model: e.target.value })}
-        />
+        {kit && (
+          <ModelPick
+            kit={kit}
+            who={t("v2.agents.coordinator")}
+            chosen={{ ...(pick.model ? { model: pick.model } : {}), ...(pick.effort ? { effort: pick.effort } : {}) }}
+            onChange={(c) => set({ model: c.model, effort: c.effort })}
+          />
+        )}
         <small>{t("v2.new.coordinator.note")}</small>
       </div>
     </>

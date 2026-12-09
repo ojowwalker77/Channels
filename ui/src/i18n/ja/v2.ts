@@ -25,7 +25,7 @@ export default {
   "v2.agents.same": "すべての役割と同じ",
   "v2.agents.harness": "{role}のエージェント",
   "v2.agents.model": "{role}のモデル",
-  "v2.agents.model.default": "既定のモデル",
+  "v2.agents.effort": "{role} の思考レベル",
   "v2.agents.missing": "{harness} はこのコンピューターにインストールされていません",
   "v2.agents.main.lead": "メインチャットはコーディネーターだけ",
   "v2.agents.main.lead.on": "ほかのエージェントはスレッド、DM、ルームで話します。",

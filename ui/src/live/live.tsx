@@ -1,6 +1,6 @@
 import { Suspense, useEffect, useMemo, useRef, useState } from "react"
 
-import type { HarnessRow } from "@kiwi/core/harnesses.ts"
+import { readHarnessRow, type HarnessRow } from "@kiwi/core/harnesses.ts"
 import type { Personality } from "@kiwi/core/personality.ts"
 import { PRESETS } from "@kiwi/core/presets.ts"
 import { useAutoApproval } from "@kiwi/app/auto-approval.ts"
@@ -82,14 +82,21 @@ function useTiles(rows: ChannelRow[], muted: readonly string[], home: readonly H
   )
 }
 
+async function devHarnesses(): Promise<HarnessRow[]> {
+  const r = await fetch("/__kiwi/harnesses")
+  const rows: unknown = r.ok ? await r.json() : []
+  return Array.isArray(rows) ? rows.flatMap((x) => readHarnessRow(x) ?? []) : []
+}
+
 function useHarnesses(): App["harnesses"] {
   const [rows, setRows] = useState<HarnessRow[]>([])
   useEffect(() => {
     const b = bridge()
-    if (!b) return
+    if (!b && !import.meta.env.DEV) return
     let live = true
+    const ask = b ? () => b.harnesses() : devHarnesses
     const load = () =>
-      void b.harnesses().then(
+      void ask().then(
         (r) => live && setRows(r),
         () => {}
       )
