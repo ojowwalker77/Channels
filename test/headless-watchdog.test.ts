@@ -50,4 +50,41 @@ describe("T119: a headless coordinator never goes silent", () => {
     await env.until(async () => (await env!.owner.ownerCh.history(0)).messages.some((m) => m.from === coord.handle && m.body.includes(`retried #${askSeq}`)), "answer after the re-nudge");
     expect(env.liveAgents(coord.handle)).toContain(agent);
   });
+
+  test("after 3 stalls on the same work it stops restarting, says so in the channel, and starts again on something new", async () => {
+    env = await createHeadlessE2e({ stub: { autoListen: true, replyPrefix: "fresh" }, env: { KIWI_TURN_STALL_MS: "1500" } });
+    const coord = await env.spawnCoordinator({ handle: "clever-fox" });
+    await env.until(() => env!.events(coord.handle).some((e) => e.ev === "listened"), "first turn listened");
+    await Bun.sleep(500);
+
+    env.setStub({ hangTurn: true });
+    await env.owner.ownerCh.send("this one hangs", { kind: "msg" });
+    const said = await env.until(async () => (await env!.owner.ownerCh.history(0)).messages.find((m) => m.from === coord.handle && m.body.includes("stopped restarting")), "stuck notice", 80_000);
+    expect(said.body).toContain("hung 3 times");
+    const spawns = env.events(coord.handle).filter((e) => e.ev === "spawn").length;
+    await Bun.sleep(5_000);
+    expect(env.events(coord.handle).filter((e) => e.ev === "spawn").length).toBe(spawns);
+
+    env.setStub({ hangTurn: false });
+    await env.owner.ownerCh.send("something new", { kind: "msg" });
+    await env.until(() => env!.events(coord.handle).filter((e) => e.ev === "spawn").length > spawns, "started again once the work changed");
+    await env.until(async () => (await env!.owner.ownerCh.history(0)).messages.some((m) => m.from === coord.handle && m.body.startsWith("fresh #")), "answer once the work changed");
+  });
+
+  test("after 5 re-nudges on the same work it stops and says so in the channel", async () => {
+    env = await createHeadlessE2e({ stub: { autoListen: true }, env: { KIWI_RENUDGE_MS: "200" } });
+    const coord = await env.spawnCoordinator({ handle: "clever-fox" });
+    await env.until(() => env!.events(coord.handle).some((e) => e.ev === "listened"), "first turn listened");
+    await Bun.sleep(500);
+    const before = inputs(env, coord.handle);
+
+    env.setStub({ failTurn: true });
+    await env.owner.ownerCh.send("this keeps failing", { kind: "msg" });
+    const said = await env.until(async () => (await env!.owner.ownerCh.history(0)).messages.find((m) => m.from === coord.handle && m.body.includes("is stuck")), "stuck notice", 60_000);
+    expect(said.body).toContain("nudged 5 times");
+    const sent = inputs(env, coord.handle);
+    expect(sent - before).toBe(6);
+    await Bun.sleep(3_000);
+    expect(inputs(env, coord.handle)).toBe(sent);
+  });
 });

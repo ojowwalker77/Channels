@@ -15,9 +15,9 @@ import { SESSION_MARKERS } from "../loop/login-argv.ts";
 import { word } from "../up/launch.ts";
 import { briefText, nudge, RESTARTED, type Seen } from "./brief.ts";
 import type { SpawnHarness } from "@kiwi/core/spawn-harnesses.ts";
-import type { AgentEvent, AgentSession } from "./session.ts";
+import type { AgentEvent } from "./session.ts";
 import { clearClaim, noteSession, sessionOf } from "./registry.ts";
-import { startAgent } from "./start.ts";
+import { startAgent, type StartedAgent } from "./start.ts";
 
 const POLL_MS = 2_000;
 const SLEEP_STEP_MS = 250;
@@ -30,6 +30,8 @@ const FRESH_AFTER = 3;
 const STALL_MS = 20 * 60_000;
 const RENUDGE_MS = 30_000;
 const RENUDGE_MAX_MS = 10 * 60_000;
+const RENUDGE_LIMIT = 5;
+const STALL_LIMIT = 3;
 
 const knob = (name: string, fallback: number): number => {
   const raw = process.env[name] ?? "";
@@ -129,6 +131,13 @@ const logEvent = (e: AgentEvent): string => {
   }
 };
 
+const logOf = (me: string) => join(home(), "agents", "logs", `${me}.log`);
+
+const tell = (s: ChannelSession, seat: HeadlessSeat, lead: string | null, text: string) =>
+  Effect.exit(lead && lead !== seat.me ? s.send(text, { to: [lead] }) : s.send(text)).pipe(
+    Effect.flatMap((sent) => (Exit.isSuccess(sent) ? Effect.void : say(`couldn't post that ${seat.me} is stuck: ${reason(Cause.squash(sent.cause))}`))),
+  );
+
 interface Live {
   busy: boolean;
   exited: boolean;
@@ -137,7 +146,7 @@ interface Live {
   session?: string;
 }
 
-function watch(agent: AgentSession, live: Live, seat: HeadlessSeat): void {
+function watch(agent: StartedAgent, live: Live, seat: HeadlessSeat): void {
   void (async () => {
     for await (const e of agent.events) {
       process.stderr.write(`${new Date().toISOString()} ${agent.provider}: ${logEvent(e)}\n`);
@@ -183,6 +192,7 @@ const serve = (seat: HeadlessSeat, stop: { asked: boolean }): Effect.Effect<void
     const renudgeMs = knob("KIWI_RENUDGE_MS", RENUDGE_MS);
     let resume: string | undefined = sessionOf(seat.alias, seat.me);
     let quickEnds = 0;
+    let stalls = { key: null as string | null, count: 0 };
     if (resume) yield* say(`resuming session ${resume}`);
     while (!stop.asked) {
       let opened: { s: ChannelSession; seen: Seen } | null = null;
@@ -228,6 +238,7 @@ const serve = (seat: HeadlessSeat, stop: { asked: boolean }): Effect.Effect<void
       const live: Live = { busy: true, exited: false, lastAt: Date.now(), failed: false };
       watch(agent, live, seat);
       const began = Date.now();
+      let stalled = false;
       const stopAgent = Effect.suspend(() => (live.exited ? Effect.void : Effect.promise(() => agent.stop()).pipe(Effect.flatMap((code) => say(`stopped ${seat.provider} (${code ?? "signal"})`)))));
       const pollLoop = Effect.gen(function* () {
         let outage = 0;
@@ -238,9 +249,10 @@ const serve = (seat: HeadlessSeat, stop: { asked: boolean }): Effect.Effect<void
           yield* sleepWhile(POLL_MS, () => !stop.asked && !live.exited);
           if (stop.asked || live.exited) continue;
           if (live.busy) {
-            const quiet = Date.now() - live.lastAt;
+            const quiet = Date.now() - Math.max(live.lastAt, agent.lastActivity());
             if (quiet < stallMs) continue;
             yield* say(`${seat.provider} gave no sign of life for ${Math.round(quiet / 1000)}s in a turn; restarting it`);
+            stalled = true;
             return;
           }
           if (outage > 0 && Date.now() < nextPollAt) continue;
@@ -272,7 +284,19 @@ const serve = (seat: HeadlessSeat, stop: { asked: boolean }): Effect.Effect<void
             tries = 0;
             renudgeAt = null;
           } else if (!stuck) {
+            tries = 0;
             renudgeAt = null;
+            continue;
+          } else if (tries >= RENUDGE_LIMIT) {
+            if (tries > RENUDGE_LIMIT) continue;
+            tries++;
+            yield* say(`nudged ${seat.me} ${RENUDGE_LIMIT} times on the same work; waiting for something new`);
+            yield* tell(
+              s,
+              seat,
+              seen.state.lead,
+              `**${seat.me} is stuck.** It was nudged ${RENUDGE_LIMIT} times and the work didn't move (${live.failed ? "its last turn failed" : `${seen.forMe} still unread`}). Kiwi stops nudging it until something new comes in. Its log: \`${logOf(seat.me)}\``,
+            );
             continue;
           } else if (renudgeAt === null) {
             renudgeAt = Date.now() + renudgeDelay(tries, renudgeMs);
@@ -294,6 +318,27 @@ const serve = (seat: HeadlessSeat, stop: { asked: boolean }): Effect.Effect<void
       yield* Effect.ensuring(pollLoop, stopAgent);
       if (live.session) resume = live.session;
       if (stop.asked) break;
+      if (stalled) {
+        stalls = stalls.key === last ? { key: last, count: stalls.count + 1 } : { key: last, count: 1 };
+        if (stalls.count >= STALL_LIMIT) {
+          yield* say(`${seat.provider} hung ${stalls.count} times on the same work; not restarting it until something new comes in`);
+          yield* tell(
+            s,
+            seat,
+            seen.state.lead,
+            `**${seat.me} is stuck.** Its ${seat.provider} hung ${stalls.count} times on the same work, so Kiwi stopped restarting it. It starts again when something new comes in. Its log: \`${logOf(seat.me)}\``,
+          );
+          while (!stop.asked) {
+            yield* sleepWhile(POLL_MS, () => !stop.asked);
+            const step = yield* Effect.exit(look(s));
+            if (Exit.isSuccess(step) && nudge(step.value, seat.me, null).key !== stalls.key) break;
+          }
+          stalls = { key: null, count: 0 };
+          quickEnds = 0;
+          if (stop.asked) break;
+          continue;
+        }
+      } else stalls = { key: null, count: 0 };
       quickEnds = Date.now() - began < QUICK_END_MS ? quickEnds + 1 : 0;
       if (quickEnds >= FRESH_AFTER) resume = undefined;
       const pause = backoff(quickEnds);
