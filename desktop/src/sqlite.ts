@@ -19,7 +19,7 @@ export interface Sql {
 
 let engine: Sql | null = null;
 
-export const useSql = (next: Sql): void => void (engine = next);
+export const chooseSql = (next: Sql): void => void (engine = next);
 
 export function sql(): Sql {
   if (!engine) throw new Error("no SQLite engine was chosen for this process");

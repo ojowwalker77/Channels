@@ -9,7 +9,7 @@ export interface SearchSpawn {
 
 let chosen: SearchSpawn | null = null;
 
-export const useSearchSpawn = (next: SearchSpawn): void => void (chosen = next);
+export const chooseSearchSpawn = (next: SearchSpawn): void => void (chosen = next);
 
 export function searchWorker(): { file: string; spawn: () => SearchWorker } | null {
   const c = chosen;

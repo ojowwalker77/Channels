@@ -1,5 +1,4 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -7,6 +6,7 @@ import { join } from "node:path";
 import type { SecretItem, Secrets } from "../desktop/src/secrets.ts";
 import { isSealed, keychainKey, openStore, STORE_FILE } from "../desktop/src/store-v2.ts";
 import { nodeRuntime } from "./node-runtime.ts";
+import { spawnOwnedSync } from "./owned.ts";
 
 const desktop = join(import.meta.dir, "..", "desktop");
 const out = join(desktop, "release-el", `store-node-${process.pid}`);
@@ -48,9 +48,9 @@ const fixture = (): Promise<string> =>
   }));
 
 async function underNode(dir: string, service: string, name: string, env: Record<string, string> = {}): Promise<{ json: Record<string, unknown>; sealed: boolean; noKeychain: string | null }> {
-  const run = spawnSync(node?.bin ?? "node", [await fixture(), dir, service, name], { env: { ...process.env, ...node?.env, ...env }, encoding: "utf8" });
-  if (run.status !== 0) throw new Error(`the Node fixture failed: ${run.stderr || run.stdout}`);
-  return JSON.parse(run.stdout);
+  const run = spawnOwnedSync([node?.bin ?? "node", await fixture(), dir, service, name], { env: { ...process.env, ...node?.env, ...env } });
+  if (run.exitCode !== 0) throw new Error(`the Node fixture failed: ${run.stderr.toString() || run.stdout.toString()}`);
+  return JSON.parse(run.stdout.toString());
 }
 
 async function sealedUnderBun(secrets: Secrets, service: string, name: string): Promise<string> {
@@ -85,8 +85,8 @@ describe.if(!!node)("a store Electrobun sealed, opened by Electron's Node", () =
   const keyring = (() => {
     if (process.env["KIWI_EXPECT_KEYRING"] === "1" || process.platform === "win32") return true;
     if (process.platform !== "linux" || !Bun.which("secret-tool")) return false;
-    const probe = spawnSync("secret-tool", ["search", "service", "Channels Test"], { encoding: "utf8" });
-    return probe.status === 0 || (probe.status === 1 && !probe.stderr.trim());
+    const probe = spawnOwnedSync(["secret-tool", "search", "service", "Channels Test"]);
+    return probe.exitCode === 0 || (probe.exitCode === 1 && !probe.stderr.toString().trim());
   })();
 
   test.if(keyring)("finds the key Bun.secrets put in the system keychain, and Bun finds the one Node puts there", async () => {

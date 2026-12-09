@@ -1,6 +1,6 @@
 import { serveSearch } from "./search-serve.ts";
 import { nodeSql } from "./sqlite-node.ts";
-import { useSql } from "./sqlite.ts";
+import { chooseSql } from "./sqlite.ts";
 
-useSql(nodeSql);
+chooseSql(nodeSql);
 serveSearch();

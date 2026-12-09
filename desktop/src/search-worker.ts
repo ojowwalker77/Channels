@@ -1,6 +1,6 @@
 import { serveSearch } from "./search-serve.ts";
 import { bunSql } from "./sqlite-bun.ts";
-import { useSql } from "./sqlite.ts";
+import { chooseSql } from "./sqlite.ts";
 
-useSql(bunSql);
+chooseSql(bunSql);
 serveSearch();

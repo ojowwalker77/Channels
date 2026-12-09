@@ -1,6 +1,7 @@
-import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+
+import { spawnOwnedSync } from "./owned.ts";
 
 export interface NodeRuntime {
   bin: string;
@@ -16,7 +17,7 @@ function electron(): NodeRuntime | null {
   return existsSync(bin) ? { bin, env: { ELECTRON_RUN_AS_NODE: "1" } } : null;
 }
 
-const fits = (r: NodeRuntime): boolean => spawnSync(r.bin, ["-e", SQLITE], { env: { ...process.env, ...r.env }, stdio: "ignore" }).status === 0;
+const fits = (r: NodeRuntime): boolean => spawnOwnedSync([r.bin, "-e", SQLITE], { env: { ...process.env, ...r.env } }).exitCode === 0;
 
 export function nodeRuntime(): NodeRuntime | null {
   const plain = Bun.which("node");
