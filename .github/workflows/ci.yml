@@ -876,7 +876,10 @@ jobs:
         timeout-minutes: 5
         env:
           KIWI_EXPECT_KEYRING: "1"
-        run: dbus-run-session -- sh -c 'printf throwaway | gnome-keyring-daemon --unlock --components=secrets >/dev/null && bun test test/desktop-store-node.test.ts test/search-sqlite.test.ts'
+          KIWI_EXPECT_NODE: "1"
+        run: |
+          (cd desktop/node_modules/electron && node install.js)
+          dbus-run-session -- sh -c 'printf throwaway | gnome-keyring-daemon --unlock --components=secrets >/dev/null && bun test test/desktop-store-node.test.ts test/search-sqlite.test.ts'
       - name: the AppImage, at most 60 MB
         if: ${{ !cancelled() }}
         run: bun desktop/scripts/package-linux.ts desktop/release-eb desktop/release-eb/linux

@@ -1,11 +1,12 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import type { SecretItem, Secrets } from "../desktop/src/secrets.ts";
 import { isSealed, keychainKey, openStore, STORE_FILE } from "../desktop/src/store-v2.ts";
+import { nodeRuntime } from "./node-runtime.ts";
 
 const desktop = join(import.meta.dir, "..", "desktop");
 const out = join(desktop, "release-el", `store-node-${process.pid}`);
@@ -17,9 +18,7 @@ afterAll(() => {
 
 const STORE = { relayUrl: "https://channels.kiwiinit.com", person: { name: "Ana", pk: "pk", sk: "sk" }, channels: [] };
 
-const electronDir = join(desktop, "node_modules", "electron");
-const electronBin = existsSync(join(electronDir, "path.txt")) ? join(electronDir, "dist", readFileSync(join(electronDir, "path.txt"), "utf8").trim()) : null;
-const node = electronBin && existsSync(electronBin) ? { bin: electronBin, env: { ELECTRON_RUN_AS_NODE: "1" } } : Bun.which("node") ? { bin: Bun.which("node") as string, env: {} } : null;
+const node = nodeRuntime();
 
 function memory(): { secrets: Secrets; items: Map<string, string> } {
   const items = new Map<string, string>();

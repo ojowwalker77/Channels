@@ -9,6 +9,7 @@ import { SearchIndex } from "../desktop/src/search-index.ts";
 import { bunSql } from "../desktop/src/sqlite-bun.ts";
 import { nodeSql } from "../desktop/src/sqlite-node.ts";
 import { inTransaction, sql, useSql, type Sql } from "../desktop/src/sqlite.ts";
+import { nodeRuntime } from "./node-runtime.ts";
 
 const dir = mkdtempSync(join(tmpdir(), "kiwi-sqlite-"));
 afterAll(() => {
@@ -60,9 +61,7 @@ describe.each([
   });
 });
 
-const electron = join(import.meta.dir, "..", "desktop", "node_modules", "electron", "dist");
-const electronBin = existsSync(join(electron, "..", "path.txt")) ? join(electron, readFileSync(join(electron, "..", "path.txt"), "utf8").trim()) : null;
-const node = electronBin && existsSync(electronBin) ? { bin: electronBin, env: { ELECTRON_RUN_AS_NODE: "1" } } : Bun.which("node") ? { bin: Bun.which("node") as string, env: {} } : null;
+const node = nodeRuntime();
 
 test.if(!!node)("an index Bun wrote opens under Node, and the one Node writes back opens under Bun", async () => {
   useSql(bunSql);
