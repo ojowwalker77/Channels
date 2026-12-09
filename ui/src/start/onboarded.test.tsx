@@ -83,8 +83,12 @@ describe("the onboarding shows only on a computer that hasn't finished it, while
 describe("v2 has no onboarding: a first run lands in the app", () => {
   test("a new person sees neither the intro nor a name step", () => {
     kept.set("kiwi:v2", "1")
-    const page = newPerson()
-    expect(page).not.toContain(ONBOARDING)
-    expect(page).not.toContain('aria-label="Your name"')
+    try {
+      const page = newPerson()
+      expect(page).not.toContain(ONBOARDING)
+      expect(page).not.toContain('aria-label="Your name"')
+    } finally {
+      kept.delete("kiwi:v2")
+    }
   })
 })

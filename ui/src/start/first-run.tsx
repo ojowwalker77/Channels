@@ -77,23 +77,21 @@ function FirstStep() {
   return v2Wanted() ? <OwnName /> : <NameForm />
 }
 
-const OWN_NAME_WAIT_MS = 5_000
-
 function OwnName() {
   const { app } = useApp()
   const setName = app.actions.setName
-  const [late, setLate] = useState(false)
+  const [failed, setFailed] = useState(false)
   const asked = useRef(false)
   useEffect(() => {
     if (asked.current) return
     asked.current = true
-    void computerName().then(setName)
+    void computerName()
+      .then(setName)
+      .then((made) => {
+        if (!made) setFailed(true)
+      })
   }, [setName])
-  useEffect(() => {
-    const timer = window.setTimeout(() => setLate(true), OWN_NAME_WAIT_MS)
-    return () => window.clearTimeout(timer)
-  }, [])
-  if (late) return <NameForm />
+  if (failed) return <NameForm />
   return (
     <main className="start-first">
       <div className="start-drag" />
@@ -116,7 +114,7 @@ function NameForm() {
         noValidate
         onSubmit={(e) => {
           e.preventDefault()
-          if (clean && !problem) app.actions.setName(clean)
+          if (clean && !problem) void app.actions.setName(clean)
         }}
       >
         <span className="start-mark">
