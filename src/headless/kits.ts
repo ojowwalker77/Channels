@@ -1,0 +1,148 @@
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import type { HarnessRow } from "@kiwi/core/harnesses.ts";
+import { CLAUDE_KIT, effortChoice, readKit, type Choice, type Kit, type Kits } from "@kiwi/core/kits.ts";
+import { isSpawnHarness, type SpawnHarness } from "@kiwi/core/spawn-harnesses.ts";
+import { home, writePrivate } from "../config/paths.ts";
+import { bunSpawner } from "./process.ts";
+import { record, rpcOver, str } from "./rpc.ts";
+import type { Spawner } from "./session.ts";
+
+type Json = Record<string, unknown>;
+
+const PROBE_MS = 30_000;
+const FRESH_MS = 24 * 60 * 60_000;
+const NOT_A_CHOICE = new Set(["default", "auto", "none"]);
+
+function optionOf(opened: Json, category: string): { choices: Choice[]; current: string | null } | null {
+  const options = Array.isArray(opened.configOptions) ? opened.configOptions.map(record) : [];
+  const hit = options.find((o) => o.category === category);
+  if (!hit) return null;
+  const choices = (Array.isArray(hit.options) ? hit.options.map(record) : []).flatMap((o): Choice[] => {
+    const id = str(o.value);
+    return id && !NOT_A_CHOICE.has(id) ? [{ id, label: str(o.name) ?? id }] : [];
+  });
+  const said = str(hit.currentValue);
+  const current = said && choices.some((c) => c.id === said) ? said : (choices.find((c) => c.id === "medium") ?? choices[0])?.id;
+  return { choices, current: current ?? null };
+}
+
+export function kitFromSession(opened: Json): Kit | null {
+  const model = optionOf(opened, "model");
+  if (!model?.choices.length) return null;
+  const effort = optionOf(opened, "thought_level");
+  return { models: model.choices, efforts: effort?.choices ?? [], model: model.current, effort: effort?.current ?? null };
+}
+
+async function probeAcp(bin: string, spawn: Spawner = bunSpawner): Promise<Kit | null> {
+  const cwd = mkdtempSync(join(tmpdir(), "kiwi-kit-"));
+  const proc = spawn([bin, "acp"], cwd, process.env);
+  const rpc = rpcOver(proc, { notification: () => {}, request: async () => ({ outcome: { outcome: "cancelled" } }) }, { jsonrpc: true });
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<null>((resolve) => (timer = setTimeout(() => resolve(null), PROBE_MS)));
+  const ask = (async () => {
+    const caps = record(record(await rpc.request("initialize", { protocolVersion: 1, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false } })).agentCapabilities);
+    const opened = record(await rpc.request("session/new", { cwd, mcpServers: [] }));
+    const sessionId = str(opened.sessionId);
+    const can = record(caps.sessionCapabilities);
+    const drop = can.delete ? "session/delete" : can.close ? "session/close" : null;
+    if (sessionId && drop) await rpc.request(drop, { sessionId }).catch(() => null);
+    return kitFromSession(opened);
+  })();
+  try {
+    return await Promise.race([ask.catch(() => null), late]);
+  } finally {
+    clearTimeout(timer);
+    proc.closeInput();
+    proc.kill("SIGTERM");
+    rmSync(cwd, { recursive: true, force: true });
+  }
+}
+
+export function codexKit(env: Record<string, string | undefined> = process.env): Kit | null {
+  const file = join(env.CODEX_HOME || join(homedir(), ".codex"), "config.toml");
+  if (!existsSync(file)) return null;
+  const toml = readFileSync(file, "utf8").split(/^\s*\[/m)[0] ?? "";
+  const said = (key: string) => new RegExp(`^\\s*${key}\\s*=\\s*"([^"\\n]{1,120})"`, "m").exec(toml)?.[1] ?? null;
+  const model = said("model");
+  if (!model) return null;
+  const effort = said("model_reasoning_effort");
+  return { models: [{ id: model, label: model }], efforts: effort ? [effortChoice(effort)] : [], model, effort };
+}
+
+interface Saved {
+  at: number;
+  harness: SpawnHarness;
+  path: string;
+  version: string | null;
+  kit: Kit;
+}
+
+const file = () => join(home(), "agents", "kits.json");
+
+function readSaved(): Saved[] {
+  try {
+    const raw = JSON.parse(readFileSync(file(), "utf8")) as unknown;
+    if (!Array.isArray(raw)) return [];
+    return raw.flatMap((x): Saved[] => {
+      const s = record(x);
+      const kit = readKit(s.kit);
+      return kit && isSpawnHarness(s.harness) && typeof s.at === "number" && typeof s.path === "string" ? [{ at: s.at, harness: s.harness, path: s.path, version: str(s.version) ?? null, kit }] : [];
+    });
+  } catch {
+    // No catalog yet, or one that can't be read: every harness is asked again.
+    return [];
+  }
+}
+
+function writeSaved(all: Saved[]): void {
+  const path = file();
+  mkdirSync(dirname(path), { recursive: true });
+  const tmp = `${path}.${process.pid}.tmp`;
+  writePrivate(tmp, JSON.stringify(all, null, 2) + "\n");
+  renameSync(tmp, path);
+}
+
+const ACP: readonly SpawnHarness[] = ["agy", "opencode"];
+
+const asking = new Map<string, Promise<Kit | null>>();
+
+export async function kitsFor(rows: readonly HarnessRow[], now = Date.now(), probe: (bin: string) => Promise<Kit | null> = probeAcp): Promise<Kits> {
+  const kits: Kits = { claude: CLAUDE_KIT };
+  const codex = codexKit();
+  if (codex) kits.codex = codex;
+  const saved = readSaved();
+  const fresh: Saved[] = [];
+  await Promise.all(
+    rows.map(async (row) => {
+      if (!isSpawnHarness(row.harness) || !ACP.includes(row.harness) || !row.path) return;
+      const harness = row.harness;
+      const path = row.path;
+      const known = saved.find((s) => s.harness === harness && s.path === path && (row.version === null || s.version === row.version) && now - s.at < FRESH_MS);
+      if (known) {
+        kits[harness] = known.kit;
+        fresh.push(known);
+        return;
+      }
+      const key = `${path}\u0000${row.version}`;
+      const pending = asking.get(key) ?? probe(path).finally(() => asking.delete(key));
+      asking.set(key, pending);
+      const kit = await pending;
+      if (!kit) return;
+      kits[harness] = kit;
+      fresh.push({ at: now, harness, path, version: row.version, kit });
+    }),
+  );
+  try {
+    writeSaved([...saved.filter((s) => !fresh.some((f) => f.harness === s.harness && f.path === s.path)), ...fresh]);
+  } catch {
+    // A home Kiwi can't write to: the harnesses are asked again next time.
+  }
+  return kits;
+}
+
+export async function kitFor(harness: SpawnHarness, bin: string): Promise<Kit | undefined> {
+  const kits = await kitsFor([{ harness, path: bin, version: null, wake: null, why: null }]);
+  return kits[harness];
+}
