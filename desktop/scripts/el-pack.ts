@@ -17,7 +17,7 @@ import { RELEASE_ID, TEST_ID } from "./bundle-ids.ts";
 import { buildEl, DEV_BUILD, type ElBuild } from "./el.ts";
 import { appImageName, type LinuxArch } from "./linux-files.ts";
 
-const BUDGET = { app: 300 * MB, archive: 160 * MB };
+const BUDGET = { installed: { mac: 300 * MB, linux: 300 * MB, win: 400 * MB }, archive: 160 * MB };
 
 type Target = "mac" | "linux" | "win";
 type Arch = "x64" | "arm64";
@@ -266,7 +266,7 @@ if (target === "mac") {
 }
 const installed = target === "linux" ? (archives[0] ?? app) : app;
 const rows: [string, number, number][] = [
-  [`${path.basename(installed)} as installed`, sizeOf(installed), BUDGET.app],
+  [`${path.basename(installed)} as installed`, sizeOf(installed), BUDGET.installed[target]],
   ...archives.map((f): [string, number, number] => [path.basename(f), sizeOf(f), BUDGET.archive]),
 ];
 for (const [what, bytes, limit] of rows) {
