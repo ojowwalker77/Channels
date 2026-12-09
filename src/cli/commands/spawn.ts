@@ -5,7 +5,7 @@ import { join, resolve } from "node:path";
 import { isRoleName, prefFor, rolesOf, type RolePref } from "@kiwi/core/roles.ts";
 import { detectCard } from "../../card.ts";
 import { isSpawnHarness, spawnHarnessFlag, spawnHarnessWords, type SpawnHarness } from "@kiwi/core/spawn-harnesses.ts";
-import { isPerson, newRoomId, parseTaskId, specTasks, taskId } from "@kiwi/core/state.ts";
+import { fullyTrusted, isPerson, newRoomId, parseTaskId, specTasks, taskId } from "@kiwi/core/state.ts";
 import { cleanNeeds, fits, missingFor } from "@kiwi/core/needs.ts";
 import { COMMIT_RE } from "@kiwi/core/agent-start.ts";
 import { forkBranch, forkKickoff, forkName, forkPoint, forkSeats, specOfRoom } from "@kiwi/core/fork.ts";
@@ -282,7 +282,8 @@ const fork = Effect.gen(function* () {
   const s = yield* session();
   const { state, messages } = yield* s.state();
   const me = state.members.get(s.me);
-  if (!me || (!isPerson(me) && state.lead !== s.me)) return yield* die(`only the coordinator (${state.lead ?? "no lead yet"}) or a person forks rooms in ${s.alias}`);
+  if (!me || (!me.owner && !fullyTrusted(me)))
+    return yield* die(`only the owner or a person they fully trust makes rooms in ${s.alias}, so only they fork one: ask them, or use Fork from here on the spec's timeline in the app`);
   const room = /^\d+$/.test(target) ? state.rooms.get(specRoomId(Number(target))) : findRoom(state, target);
   if (!room) return yield* die(`no room ${target} in ${s.alias}`);
   const at = forkTime(opt.at, Date.now());

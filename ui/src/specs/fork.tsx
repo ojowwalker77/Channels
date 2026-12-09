@@ -55,7 +55,7 @@ export function ForkFromHere({ channel, spec, at }: { channel: Channel; spec: Sp
     <>
       <button
         type="button"
-        className={cx("btn is-quiet is-small", !now && "story-fork")}
+        className="btn is-quiet is-small fork-from"
         disabled={!point}
         title={point ? t("v2.fork.from.commit", { commit: short(point.commit!) }) : t("v2.fork.no.commit")}
         onClick={() => setOpened(at ?? Date.now())}

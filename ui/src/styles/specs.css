@@ -1277,22 +1277,6 @@
   font-weight: 600;
 }
 
-.story-line:has(.story-fork) {
-  grid-template-columns: 4rem 1.5rem minmax(0, 1fr) auto;
-}
-
-.story-fork {
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity var(--fast) var(--ease);
-}
-
-.story-line:hover .story-fork,
-.story-fork:focus-visible {
-  opacity: 1;
-  pointer-events: auto;
-}
-
 .inside-forks {
   margin-top: 24px;
 }
