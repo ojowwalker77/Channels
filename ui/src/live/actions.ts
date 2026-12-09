@@ -217,6 +217,9 @@ export function makeActions(): Actions {
     startCoordinator: async (code, pick) => {
       await (await import("~/live/coordinator")).startCoordinator(code, pick)
     },
+    cancelCoordinator: async (code) => {
+      await (await import("~/live/coordinator")).cancelStart(code)
+    },
     setFact: (code, key, value) =>
       attempt(t("live.actions.not.changed"), async () => {
         await event(need(code), `noted ${key}`, { op: "fact.set", key, value })

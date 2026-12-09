@@ -6,7 +6,7 @@ import { PRESETS } from "@kiwi/core/presets.ts"
 import { relayUrl } from "@kiwi/secrets/relay.ts"
 import { bridge } from "@kiwi/secrets/secrets.ts"
 import { t } from "~/i18n/i18n"
-import { ownerKey, startingLead } from "~/live/lead-start"
+import { cancelStarts, dropStart, forgetStarts, leadPass, liveStart, noteStart, ownerKey, startingLead, startsOf } from "~/live/lead-start"
 import { letIn } from "~/live/manage"
 import { owner } from "~/live/run"
 import { openedRun, runWhenOpened, type Run } from "~/live/store"
@@ -39,7 +39,7 @@ const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve,
 
 async function admitOurs(code: string, handle: string, nonce: string): Promise<void> {
   const until = Date.now() + ADMIT_FOR_MS
-  while (Date.now() < until) {
+  while (Date.now() < until && liveStart(code, nonce)) {
     const run: Run | null = openedRun(code)
     if (run) {
       if (run.roster.some((m) => m.active && m.name === handle)) return
@@ -70,8 +70,16 @@ const admitting = new Set<string>()
 export async function admitSpawned(run: Run): Promise<number> {
   if (!run.isOwner) return 0
   const lead = leadKey(run)
-  const owner = ownerKey(run.roster)
-  const ours = run.requests.filter((r) => (spawnedByLead(r, lead) || startingLead(r, owner, run.state.lead)) && !admitting.has(r.id))
+  const pass = leadPass(run.requests, ownerKey(run.roster), run.state.lead, startsOf(run.code))
+  for (const r of pass.deny) {
+    try {
+      await run.ch.deny(r.id)
+    } catch {
+      // A start that can't be turned away now stays listed for the owner to answer.
+    }
+  }
+  if (run.state.lead) forgetStarts(run.code)
+  const ours = [...run.requests.filter((r) => spawnedByLead(r, lead)), ...(pass.admit ? [pass.admit] : [])].filter((r) => !admitting.has(r.id))
   for (const r of ours) {
     admitting.add(r.id)
     try {
@@ -83,8 +91,17 @@ export async function admitSpawned(run: Run): Promise<number> {
       admitting.delete(r.id)
     }
   }
-  if (ours.length) await run.refreshRequests().catch(() => {})
-  return ours.length
+  if (ours.length || pass.deny.length) await run.refreshRequests().catch(() => {})
+  return ours.length + pass.deny.length
+}
+
+export async function cancelStart(code: string): Promise<void> {
+  const run = owner(code)
+  const starts = startsOf(code)
+  const owned = ownerKey(run.roster)
+  cancelStarts(code)
+  for (const r of run.requests.filter((x) => startingLead(x, owned, starts))) await run.ch.deny(r.id)
+  await run.refreshRequests().catch(() => {})
 }
 
 export async function startCoordinator(code: string, pick: CoordinatorPick): Promise<AgentStarted> {
@@ -96,7 +113,11 @@ export async function startCoordinator(code: string, pick: CoordinatorPick): Pro
   const invite = await run.ch.mintInvite({ handle, nick, ...(lead ? { persona: lead } : {}) })
   const nonce = peekInvite(invite)?.nonce
   if (!nonce) throw new Error(t("v2.start.failed"))
-  const started = await startHere({ code, handle, folder: pick.folder, invite, harness: pick.harness, nick, relay: relayUrl(), ...(pick.model ? { model: pick.model } : {}) })
+  noteStart(code, nonce)
+  const started = await startHere({ code, handle, folder: pick.folder, invite, harness: pick.harness, nick, relay: relayUrl(), ...(pick.model ? { model: pick.model } : {}) }).catch((err: unknown) => {
+    dropStart(code, nonce)
+    throw err
+  })
   void admitOurs(code, handle, nonce).catch(() => {})
   return started
 }
