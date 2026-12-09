@@ -23,6 +23,28 @@ import { signedLikeThisApp } from "./signer.ts";
 import { appImageHome, cantSwap, displaced, githubHop, latestTag, macAppHome, ownAppImage, releaseDownload, swapAsset, swapScript, translocated } from "./update-asset.ts";
 
 const REPO = "kiwi-init/channels";
+
+export interface UpdateSource {
+  latest: string;
+  tagOf(location: string | null): string | null;
+  download(tag: string, name: string): string;
+  hop(url: string): boolean;
+  key: string;
+  page(tag: string): string;
+}
+
+const GITHUB: UpdateSource = {
+  latest: `https://github.com/${REPO}/releases/latest`,
+  tagOf: (location) => latestTag(REPO, location),
+  download: (tag, name) => releaseDownload(REPO, tag, name),
+  hop: githubHop,
+  key: RELEASE_KEY,
+  page: (tag) => `https://github.com/${REPO}/releases/tag/${tag}`,
+};
+
+let source = GITHUB;
+
+export const useUpdateSource = (s: UpdateSource): void => void (source = s);
 const EVERY_MS = 6 * 3_600_000;
 const RETRY_MS = 30 * 60_000;
 const ASK_WAIT_MS = 30_000;
@@ -85,7 +107,7 @@ export const runningAppImage = (): string | undefined => {
 async function githubFetch(url: string, signal: AbortSignal): Promise<Response> {
   let at = url;
   for (let hop = 0; hop <= 5; hop++) {
-    if (!githubHop(at)) throw new Error(`${at} isn't GitHub's`);
+    if (!source.hop(at)) throw new Error(`${at} isn't where releases come from`);
     const res = await fetch(at, { signal, redirect: "manual" });
     const to = res.status >= 300 && res.status < 400 ? res.headers.get("location") : null;
     if (!to) return res;
@@ -199,7 +221,7 @@ async function keptStage(dir: string): Promise<Staged | null> {
     return { version: m.version, path: next, url: m.url, into: m.into, dir };
   }
   const sums = new Uint8Array(fs.readFileSync(path.join(dir, SUMS)));
-  if (!minisignVerifies(sums, fs.readFileSync(path.join(dir, SUMS_SIGNATURE), "utf8"), RELEASE_KEY)) return null;
+  if (!minisignVerifies(sums, fs.readFileSync(path.join(dir, SUMS_SIGNATURE), "utf8"), source.key)) return null;
   const file = path.join(dir, m.name);
   const want = listedSum(sums, m.name);
   if (!want || (await fileSum(file)) !== want) return null;
@@ -222,7 +244,7 @@ async function adoptStage(): Promise<void> {
 async function check(): Promise<UpdateCheck> {
   if (fetching && current) return current;
   await (adopted ??= adoptStage());
-  const res = await fetch(`https://github.com/${REPO}/releases/latest`, {
+  const res = await fetch(source.latest, {
     headers: { "user-agent": "channels-desktop" },
     redirect: "manual",
     signal: AbortSignal.timeout(ASK_WAIT_MS),
@@ -231,11 +253,11 @@ async function check(): Promise<UpdateCheck> {
     retrySoon(`the update check got ${res.status} from GitHub, not the latest release's redirect`);
     return { state: "failed" };
   }
-  const tag = latestTag(REPO, res.headers.get("location"));
+  const tag = source.tagOf(res.headers.get("location"));
   if (!tag) return { state: "failed" };
   const version = tag.slice(1);
   if (compareVersions(version, host().app.version()) <= 0) return { state: "current", version: host().app.version() };
-  const url = `https://github.com/${REPO}/releases/tag/${tag}`;
+  const url = source.page(tag);
   if (staged && compareVersions(version, staged.version) <= 0) return current ?? set({ version: staged.version, state: "ready", url: staged.url });
   if (staged) {
     if (staged.dir) fs.rmSync(staged.dir, { recursive: true, force: true });
@@ -244,7 +266,7 @@ async function check(): Promise<UpdateCheck> {
   const appImage = runningAppImage();
   const packaged = host().app.packaged();
   const name = packaged ? swapAsset(version, process.platform, process.arch, appImage) : null;
-  const fileOf = (n: string | null) => (n ? releaseDownload(REPO, tag, n) : null);
+  const fileOf = (n: string | null) => (n ? source.download(tag, n) : null);
   const asset = fileOf(name);
   const sums = fileOf("SHA256SUMS");
   const signature = process.platform === "darwin" ? null : fileOf("SHA256SUMS.minisig");
@@ -319,7 +341,7 @@ async function signedSums(sums: Uint8Array, signatureUrl: string, dir: string): 
   const signature = await githubFetch(signatureUrl, AbortSignal.timeout(ASK_WAIT_MS));
   if (!signature.ok) throw new Error(`SHA256SUMS.minisig answered ${signature.status}`);
   const text = await signature.text();
-  if (!minisignVerifies(sums, text, RELEASE_KEY)) throw new Error("SHA256SUMS isn't signed with the Channels release key");
+  if (!minisignVerifies(sums, text, source.key)) throw new Error("SHA256SUMS isn't signed with the Channels release key");
   fs.writeFileSync(path.join(dir, SUMS), sums);
   fs.writeFileSync(path.join(dir, SUMS_SIGNATURE), text);
 }

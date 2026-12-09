@@ -24,6 +24,8 @@ import { stopCliWork } from "./cli.ts";
 import { closeAction } from "./close-action.ts";
 import { handleDeepLink, JOIN_SCHEME } from "./deep-links.ts";
 import { testVault } from "./test-store.ts";
+import { localUpdates } from "./update-test-source.ts";
+import { startUpdates, useUpdateSource } from "./updater.ts";
 import { answer, keysRequest } from "./bridge-answer.ts";
 import { answering, BOOT, CALL, DROPPED, droppedPaths, fromOurPage, KEYS, KEYS_PUSH, PUSH } from "./el-bridge.ts";
 import { fileHeaders, isPageUrl, navigation, PAGE_SCHEME, pageHeaders, pageUrl, permitted, served } from "./el-page.ts";
@@ -53,10 +55,8 @@ const IDENTIFIER = KIWI_EL_IDENTIFIER;
 const MAX_DROPPED = 20;
 const mac = process.platform === "darwin";
 
-const fromEnv = (name: string): string | undefined => (KIWI_EL_TEST ? process.env[name] || undefined : undefined);
-
-const dataDir = path.resolve(fromEnv("KIWI_EL_DATA") ?? shellDataDir(IDENTIFIER, KIWI_EL_CHANNEL));
-const uiRoot = path.resolve(fromEnv("KIWI_EL_UI") ?? path.join(app.getAppPath(), "ui"));
+const dataDir = path.resolve((KIWI_EL_TEST && process.env["KIWI_EL_DATA"]) || shellDataDir(IDENTIFIER, KIWI_EL_CHANNEL));
+const uiRoot = path.resolve((KIWI_EL_TEST && process.env["KIWI_EL_UI"]) || path.join(app.getAppPath(), "ui"));
 const search = process.argv.includes("--v2") ? "v2" : "";
 
 app.setName("Channels");
@@ -89,7 +89,7 @@ function utilityWorker(file: string): KeysWorker {
 }
 
 async function openTheStore(): Promise<void> {
-  if (fromEnv("KIWI_EL_TEST_STORE") === "1") return openStore(testVault(dataDir));
+  if (KIWI_EL_TEST && process.env["KIWI_EL_TEST_STORE"] === "1") return openStore(testVault(dataDir));
   const opened = await openSealedStore({ dir: dataDir, keys: elKeySources(keyService(IDENTIFIER, app.isPackaged)) });
   openStore(v2Vault(opened));
   for (const note of [plainNote(opened), unmarkedNote(opened)]) if (note) logMainError(new Error(note));
@@ -123,8 +123,7 @@ function lockContents(wc: WebContents): void {
   });
   wc.on("will-redirect", (e) => {
     if (!isPageUrl(e.url)) e.preventDefault();
-  });
-  wc.on("will-attach-webview", (e) => e.preventDefault());
+  });  wc.on("will-attach-webview", (e) => e.preventDefault());
 }
 
 function lockSession(): void {
@@ -249,6 +248,9 @@ function createWindow(): BrowserWindow {
     reload: load,
   });
   followPower(wc);
+  wc.on("did-navigate", (_e, url) => {
+    if (!isPageUrl(url)) load();
+  });
   if (!mac)
     wc.on("before-input-event", (e, input) => {
       const a = keyShortcut(input);
@@ -321,7 +323,7 @@ else {
   void app.whenReady().then(async () => {
     fs.mkdirSync(dataDir, { recursive: true });
     await openTheStore();
-    const relay = normalizeRelay(fromEnv("KIWI_EL_RELAY") ?? "");
+    const relay = normalizeRelay((KIWI_EL_TEST && process.env["KIWI_EL_RELAY"]) || "");
     if (relay && !brokenStore()) mutate((s) => void (s.relayUrl = relay));
     lockSession();
     attachKeys((m) => keys.tell(m));
@@ -338,6 +340,12 @@ else {
     if (link) handleDeepLink(link);
     const tray = makeTray(path.join(app.getAppPath(), "assets"), act, null);
     attachTrayUnread((count) => tray.unread(count));
+    const testUpdates = KIWI_EL_TEST ? localUpdates(process.env["KIWI_EL_UPDATES"], process.env["KIWI_EL_UPDATE_KEY"]) : null;
+    if (testUpdates) useUpdateSource(testUpdates);
+    startUpdates((u) => {
+      host.push("update", u);
+      tray.refresh(u);
+    });
     if (process.platform === "linux") hideOnClose = closeAction(await linuxTrayHost(), process.env) === "hide";
     else hideOnClose = true;
   });

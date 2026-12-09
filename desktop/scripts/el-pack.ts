@@ -29,13 +29,14 @@ const { values } = parseArgs({
     arch: { type: "string", default: process.arch },
     kind: { type: "string", default: "test" },
     out: { type: "string", default: "release-el/out" },
+    version: { type: "string", default: pkg.version },
   },
 });
 const target = values.platform as Target;
 const arch = values.arch as Arch;
 const kind = values.kind as Kind;
 if (!["mac", "linux", "win"].includes(target) || !["x64", "arm64"].includes(arch) || !["release", "test", "dev"].includes(kind))
-  throw new Error("usage: bun desktop/scripts/el-pack.ts [--platform mac|linux|win] [--arch x64|arm64] [--kind release|test|dev] [--out dir]");
+  throw new Error("usage: bun desktop/scripts/el-pack.ts [--platform mac|linux|win] [--arch x64|arm64] [--kind release|test|dev] [--out dir] [--version 2026.12.6]");
 
 const desktop = path.resolve(import.meta.dir, "..");
 const root = path.resolve(desktop, "..");
@@ -43,7 +44,8 @@ const stage = path.join(desktop, "release-el", "stage");
 const appDir = path.join(stage, "app");
 const resources = path.join(stage, "resources");
 const out = path.resolve(desktop, values.out);
-const version = pkg.version;
+const version = values.version;
+if (!/^\d{1,6}\.\d{1,6}\.\d{1,6}$/.test(version)) throw new Error(`el-pack: --version ${version} isn't a release version like 2026.12.6`);
 const signing = target === "mac" && process.env["EL_SIGN"] === "1";
 const notarizing = signing && !!process.env["APPLE_API_KEY"] && !!process.env["APPLE_API_KEY_ID"] && !!process.env["APPLE_API_ISSUER"];
 if (kind === "release" && target === "mac" && !signing && process.env["REHEARSAL"] !== "true")
@@ -52,7 +54,7 @@ if (kind === "release" && signing && !notarizing && process.env["REHEARSAL"] !==
   throw new Error("el-pack: signing without notarizing: set APPLE_API_KEY, APPLE_API_KEY_ID and APPLE_API_ISSUER");
 
 const identifier = kind === "release" ? RELEASE_ID : kind === "test" ? TEST_ID : DEV_BUILD.identifier;
-const shell: ElBuild = { out: appDir, identifier, channel: kind === "dev" ? DEV_BUILD.channel : "stable", test: kind !== "release", release: true };
+const shell: ElBuild = { out: appDir, identifier, channel: kind === "dev" ? DEV_BUILD.channel : "stable", test: kind !== "release", release: true, version };
 const bunTarget = `bun-${target === "mac" ? "darwin" : target === "win" ? "windows" : "linux"}-${arch}`;
 const exe = target === "win" ? "kiwi.exe" : "kiwi";
 const entitlements = path.join(desktop, "build", "entitlements.app.plist");
