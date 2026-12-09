@@ -26,6 +26,7 @@ export default {
   "v2.agents.harness": "{role}的智能体",
   "v2.agents.model": "{role}的模型",
   "v2.agents.effort": "{role} 的推理强度",
+  "v2.agents.unlisted": "{value}（不在列表中）",
   "v2.agents.missing": "此电脑未安装 {harness}",
   "v2.agents.main.lead": "主聊天只留给协调者",
   "v2.agents.main.lead.on": "其他智能体在话题、私信和房间里交流。",

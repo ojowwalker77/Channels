@@ -11,8 +11,10 @@ import type { Spawner } from "./session.ts";
 
 type Json = Record<string, unknown>;
 
-const PROBE_MS = 30_000;
+const PROBE_MS = 10_000;
 const FRESH_MS = 24 * 60 * 60_000;
+const FAILED_MS = 10 * 60_000;
+const VERSION_MS = 5_000;
 const NOT_A_CHOICE = new Set(["default", "auto", "none"]);
 
 function optionOf(opened: Json, category: string): { choices: Choice[]; current: string | null } | null {
@@ -32,7 +34,7 @@ export function kitFromSession(opened: Json): Kit | null {
   const model = optionOf(opened, "model");
   if (!model?.choices.length) return null;
   const effort = optionOf(opened, "thought_level");
-  return { models: model.choices, efforts: effort?.choices ?? [], model: model.current, effort: effort?.current ?? null };
+  return { models: model.choices, efforts: effort?.choices ?? [], model: model.current, effort: effort?.current ?? null, complete: true };
 }
 
 async function probeAcp(bin: string, spawn: Spawner = bunSpawner): Promise<Kit | null> {
@@ -75,8 +77,8 @@ interface Saved {
   at: number;
   harness: SpawnHarness;
   path: string;
-  version: string | null;
-  kit: Kit;
+  version: string;
+  kit: Kit | null;
 }
 
 const file = () => join(home(), "agents", "kits.json");
@@ -87,8 +89,11 @@ function readSaved(): Saved[] {
     if (!Array.isArray(raw)) return [];
     return raw.flatMap((x): Saved[] => {
       const s = record(x);
-      const kit = readKit(s.kit);
-      return kit && isSpawnHarness(s.harness) && typeof s.at === "number" && typeof s.path === "string" ? [{ at: s.at, harness: s.harness, path: s.path, version: str(s.version) ?? null, kit }] : [];
+      const kit = s.kit === null ? null : readKit(s.kit);
+      const version = str(s.version);
+      return (kit || s.kit === null) && version && isSpawnHarness(s.harness) && typeof s.at === "number" && typeof s.path === "string"
+        ? [{ at: s.at, harness: s.harness, path: s.path, version, kit }]
+        : [];
     });
   } catch {
     // No catalog yet, or one that can't be read: every harness is asked again.
@@ -96,53 +101,69 @@ function readSaved(): Saved[] {
   }
 }
 
-function writeSaved(all: Saved[]): void {
-  const path = file();
-  mkdirSync(dirname(path), { recursive: true });
-  const tmp = `${path}.${process.pid}.tmp`;
-  writePrivate(tmp, JSON.stringify(all, null, 2) + "\n");
-  renameSync(tmp, path);
+function keep(entry: Saved): void {
+  try {
+    const path = file();
+    mkdirSync(dirname(path), { recursive: true });
+    const tmp = `${path}.${process.pid}.tmp`;
+    const others = readSaved().filter((s) => !(s.harness === entry.harness && s.path === entry.path));
+    writePrivate(tmp, JSON.stringify([...others, entry], null, 2) + "\n");
+    renameSync(tmp, path);
+  } catch {
+    // A home Kiwi can't write to: the harness is asked again next time.
+  }
 }
 
 const ACP: readonly SpawnHarness[] = ["agy", "opencode"];
 
 const asking = new Map<string, Promise<Kit | null>>();
 
-export async function kitsFor(rows: readonly HarnessRow[], now = Date.now(), probe: (bin: string) => Promise<Kit | null> = probeAcp): Promise<Kits> {
+const fresh = (s: Saved, now: number): boolean => now - s.at < (s.kit ? FRESH_MS : FAILED_MS);
+
+export async function kitsFor(rows: readonly HarnessRow[], now = Date.now(), probe: (bin: string) => Promise<Kit | null> = probeAcp, wait = true): Promise<Kits> {
   const kits: Kits = { claude: CLAUDE_KIT };
   const codex = codexKit();
   if (codex) kits.codex = codex;
   const saved = readSaved();
-  const fresh: Saved[] = [];
   await Promise.all(
     rows.map(async (row) => {
       if (!isSpawnHarness(row.harness) || !ACP.includes(row.harness) || !row.path) return;
-      const harness = row.harness;
-      const path = row.path;
-      const known = saved.find((s) => s.harness === harness && s.path === path && (row.version === null || s.version === row.version) && now - s.at < FRESH_MS);
+      const { harness, path, version } = { harness: row.harness, path: row.path, version: row.version };
+      const mine = saved.filter((s) => s.harness === harness && s.path === path);
+      const known = version ? mine.find((s) => s.version === version && fresh(s, now)) : undefined;
       if (known) {
-        kits[harness] = known.kit;
-        fresh.push(known);
+        if (known.kit) kits[harness] = known.kit;
         return;
       }
-      const key = `${path}\u0000${row.version}`;
-      const pending = asking.get(key) ?? probe(path).finally(() => asking.delete(key));
+      const key = `${path}\u0000${version}`;
+      const pending =
+        asking.get(key) ??
+        probe(path)
+          .then((kit) => {
+            if (version) keep({ at: now, harness, path, version, kit });
+            return kit;
+          })
+          .finally(() => asking.delete(key));
       asking.set(key, pending);
-      const kit = await pending;
-      if (!kit) return;
-      kits[harness] = kit;
-      fresh.push({ at: now, harness, path, version: row.version, kit });
+      const stale = mine.find((s) => s.kit)?.kit;
+      const kit = wait ? await pending : stale;
+      if (kit) kits[harness] = kit;
     }),
   );
-  try {
-    writeSaved([...saved.filter((s) => !fresh.some((f) => f.harness === s.harness && f.path === s.path)), ...fresh]);
-  } catch {
-    // A home Kiwi can't write to: the harnesses are asked again next time.
-  }
   return kits;
 }
 
+export function versionOf(bin: string): string | null {
+  try {
+    const ran = Bun.spawnSync([bin, "--version"], { stdout: "pipe", stderr: "pipe", timeout: VERSION_MS });
+    return /\d+\.\d+[\w.+-]*/.exec(`${ran.stdout.toString()} ${ran.stderr.toString()}`)?.[0] ?? null;
+  } catch {
+    // A binary that won't say its version: its catalog is asked for fresh each time.
+    return null;
+  }
+}
+
 export async function kitFor(harness: SpawnHarness, bin: string): Promise<Kit | undefined> {
-  const kits = await kitsFor([{ harness, path: bin, version: null, wake: null, why: null }]);
+  const kits = await kitsFor([{ harness, path: bin, version: versionOf(bin), wake: null, why: null }]);
   return kits[harness];
 }

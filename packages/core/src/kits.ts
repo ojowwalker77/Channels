@@ -10,6 +10,7 @@ export interface Kit {
   efforts: Choice[];
   model: string | null;
   effort: string | null;
+  complete?: true;
 }
 
 export type Kits = Partial<Record<SpawnHarness, Kit>>;
@@ -52,7 +53,7 @@ export function readKit(x: unknown): Kit | null {
   if (!models || !efforts) return null;
   const model = typeof k.model === "string" && models.some((m) => m.id === k.model) ? k.model : null;
   const effort = typeof k.effort === "string" && efforts.some((e) => e.id === k.effort) ? k.effort : null;
-  return { models, efforts, model, effort };
+  return { models, efforts, model, effort, ...(k.complete === true ? { complete: true as const } : {}) };
 }
 
 export interface Picked {
@@ -60,12 +61,15 @@ export interface Picked {
   effort?: string;
 }
 
-export function pickFrom(kit: Kit | undefined, label: string, want: Picked): Picked | string {
-  if (!kit) return want;
+export function pickFrom(kit: Kit | undefined, label: string, want: Picked): { picked: Picked; note?: string } {
+  if (!kit) return { picked: want };
   const model = want.model ?? kit.model ?? undefined;
   const effort = want.effort ?? kit.effort ?? undefined;
-  if (model && kit.models.length && !kit.models.some((m) => m.id === model)) return `${label} doesn't offer the model ${model}: pick one of ${kit.models.map((m) => m.id).join(", ")}`;
-  if (effort && kit.efforts.length && !kit.efforts.some((e) => e.id === effort)) return `${label} doesn't take the effort ${effort}: pick one of ${kit.efforts.map((e) => e.id).join(", ")}`;
-  if (effort && !kit.efforts.length) return `${label} takes no effort here: drop --effort`;
-  return { ...(model ? { model } : {}), ...(effort ? { effort } : {}) };
+  const picked = { ...(model ? { model } : {}), ...(effort ? { effort } : {}) };
+  if (!kit.complete) return { picked };
+  const unlisted = [
+    model && kit.models.length && !kit.models.some((m) => m.id === model) ? `the model ${model}` : null,
+    effort && kit.efforts.length && !kit.efforts.some((e) => e.id === effort) ? `the effort ${effort}` : null,
+  ].filter((x): x is string => !!x);
+  return unlisted.length ? { picked, note: `${label} doesn't list ${unlisted.join(" or ")}: it starts with them anyway, and keeps its own if it refuses` } : { picked };
 }

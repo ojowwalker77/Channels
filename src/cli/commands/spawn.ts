@@ -119,8 +119,7 @@ const launch = (asked: Launch) =>
     const bin = yield* found(program);
     if (!bin) return yield* die(`${program} isn't installed on this computer`);
     const kit = yield* Effect.promise(() => kitFor(asked.pref.harness, bin));
-    const picked = pickFrom(kit, label, asked.pref);
-    if (typeof picked === "string") return yield* die(picked);
+    const { picked, note } = pickFrom(kit, label, asked.pref);
     const l: Launch = { ...asked, pref: { harness: asked.pref.harness, ...picked } };
     mkdirSync(l.dir, { recursive: true });
     const script = spawnScript(selfArgv(), {
@@ -143,7 +142,7 @@ const launch = (asked: Launch) =>
       KIWI_HARNESS: "",
     });
     if (pid === null) return yield* die(`couldn't start ${l.handle}: see ${log}`);
-    return { log, l };
+    return { log, l, ...(note ? { note } : {}) };
   });
 
 const said = (l: Launch, place: string | null): string =>
@@ -172,7 +171,11 @@ const fromApp = Effect.gen(function* () {
     ...(opt.relay ? { relay: opt.relay } : {}),
   };
   const started = yield* launch(l);
-  out(opt.json ? JSON.stringify({ handle: l.handle, dir: l.dir, place: started.log }) : said(started.l, started.log));
+  out(
+    opt.json
+      ? JSON.stringify({ handle: l.handle, dir: l.dir, place: started.log, ...(started.note ? { note: started.note } : {}) })
+      : [started.note, said(started.l, started.log)].filter(Boolean).join("\n"),
+  );
 });
 
 export const spawnCommands: Record<string, Command> = {
@@ -196,8 +199,8 @@ export const spawnCommands: Record<string, Command> = {
       const invite = yield* signedInvite(ch.roomId, handle, state.lead === s.me || me.owner ? s.identity : null);
       const l: Launch = { code: ch.code, ...(ch.relay ? { relay: ch.relay } : {}), alias: s.alias, handle, dir, pref, ...(nick ? { nick } : {}), ...(invite ? { invite } : {}) };
       const started = yield* launch(l);
-      if (opt.json) return out(JSON.stringify({ handle, dir, place: started.log }));
-      out(said(started.l, started.log));
+      if (opt.json) return out(JSON.stringify({ handle, dir, place: started.log, ...(started.note ? { note: started.note } : {}) }));
+      out([started.note, said(started.l, started.log)].filter(Boolean).join("\n"));
       const until = Date.now() + (opt.timeout ? Number.parseInt(opt.timeout, 10) * 1000 || WAIT_MS : WAIT_MS);
       while (Date.now() < until) {
         yield* sleep(POLL_MS);

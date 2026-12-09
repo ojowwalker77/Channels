@@ -122,8 +122,8 @@ export async function harnessInventory(PATH?: string): Promise<HarnessRow[]> {
   );
 }
 
-export async function withKits(rows: HarnessRow[]): Promise<HarnessRow[]> {
-  const kits = await kitsFor(rows);
+export async function withKits(rows: HarnessRow[], wait = true): Promise<HarnessRow[]> {
+  const kits = await kitsFor(rows, Date.now(), undefined, wait);
   return rows.map((r) => {
     const kit = r.path && isSpawnHarness(r.harness) ? kits[r.harness] : undefined;
     return kit ? { ...r, kit } : r;

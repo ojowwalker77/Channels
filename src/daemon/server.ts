@@ -1000,7 +1000,7 @@ export async function startDaemon(dir = home(), opts: DaemonOptions = {}): Promi
           sendLine(conn, JSON.stringify({ id, ok: true, listeners: [...conns].filter((c) => !c.dead).flatMap((c) => [...c.held]) }));
           break;
         case "harnesses":
-          sendLine(conn, JSON.stringify({ id, ok: true, harnesses: await withKits(await harnessInventory()) }));
+          sendLine(conn, JSON.stringify({ id, ok: true, harnesses: await withKits(await harnessInventory(), false) }));
           break;
         case "admit": {
           const room = readAdmitRoom(params);
