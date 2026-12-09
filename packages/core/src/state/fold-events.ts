@@ -244,6 +244,7 @@ export function applyEvent(c: FoldCtx, m: Message, ev: Event, member: FoldMember
       const known = rooms.get(ev.id);
       if (known && m.seq <= roomsSince) {
         if (!known.createdBy) Object.assign(known, { createdBy: m.from, at });
+        if (!known.forkedFrom) Object.assign(known, forkMark(ev.forkedFrom));
         break;
       }
       const name = roomName(ev.name);

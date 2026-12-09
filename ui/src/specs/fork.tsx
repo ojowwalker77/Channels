@@ -18,6 +18,7 @@ import { nickname } from "~/names"
 import { ModelPick } from "~/v2/model-pick"
 import { Pick } from "~/v2/pick"
 import { useTrap } from "~/v2/trap"
+import { wordsRaw } from "~/words"
 import { plainWhy } from "~/v2/why"
 
 const FOLDER_KEY = "kiwi:v2:folder"
@@ -176,9 +177,14 @@ function ForkSheet({ channel, spec, at, point, onClose }: { channel: Channel; sp
   )
 }
 
-function seatsIn(channel: Pick<Channel, "messages" | "you">, room: string): Set<string> {
+const KICKOFF_RE = /^@([A-Za-z0-9][A-Za-z0-9_.-]{0,31})\b/
+
+export function seatsIn(channel: Pick<Channel, "messages" | "you">, room: string): Set<string> {
   const out = new Set<string>()
-  for (const m of channel.messages) if (m.where.kind === "room" && m.where.room === room && m.from !== channel.you) out.add(m.from)
+  const here = channel.messages.filter((m) => m.where.kind === "room" && m.where.room === room)
+  const named = here[0] ? KICKOFF_RE.exec(wordsRaw(here[0].text))?.[1] : undefined
+  if (named) out.add(named)
+  for (const m of here) if (m.from !== channel.you) out.add(m.from)
   return out
 }
 

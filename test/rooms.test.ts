@@ -75,6 +75,8 @@ describe("fold", () => {
     expect(s.rooms.get("fork0001")).toMatchObject({ name: "design-fork", forkedFrom: { room: "spec:12", at: 1_700_000_000_000 } });
     expect(s.rooms.get("fork0002")?.name).toBe("odd-fork");
     expect(s.rooms.get("fork0002")?.forkedFrom).toBeUndefined();
+    const floored = fold([fork], roster, Date.now(), { list: [{ id: "fork0001", name: "design-fork" }], since: fork.seq });
+    expect(floored.rooms.get("fork0001")?.forkedFrom).toEqual({ room: "spec:12", at: 1_700_000_000_000 });
   });
 
   test("only the owner makes or renames rooms; ids and names don't repeat; general can't be made again", async () => {

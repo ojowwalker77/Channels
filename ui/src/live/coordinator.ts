@@ -7,6 +7,7 @@ import { relayUrl } from "@kiwi/secrets/relay.ts"
 import { bridge } from "@kiwi/secrets/secrets.ts"
 import { t } from "~/i18n/i18n"
 import { cancelStarts, dropStart, forgetStarts, leadPass, liveStart, noteNonce, ownerKey, startingLead, startsOf } from "~/live/lead-start"
+import { forkStarted, noteFork } from "~/live/fork-starts"
 import { letIn } from "~/live/manage"
 import { owner } from "~/live/run"
 import { runWhenOpened, type Run } from "~/live/store"
@@ -71,7 +72,8 @@ export async function admitSpawned(run: Run): Promise<number> {
     }
   }
   if (run.state.lead) forgetStarts(run.code)
-  const ours = [...run.requests.filter((r) => spawnedByLead(r, lead)), ...(pass.admit ? [pass.admit] : [])].filter((r) => !admitting.has(r.id))
+  const owned = ownerKey(run.roster)
+  const ours = [...run.requests.filter((r) => spawnedByLead(r, lead) || forkStarted(r, run.code, owned)), ...(pass.admit ? [pass.admit] : [])].filter((r) => !admitting.has(r.id))
   for (const r of ours) {
     admitting.add(r.id)
     try {
@@ -106,6 +108,9 @@ export async function startFork(code: string, pick: CoordinatorPick, commit: str
   const run = owner(code)
   const handle = freeHandle(run.roster)
   const invite = await run.ch.mintInvite({ handle, nick })
+  const nonce = peekInvite(invite)?.nonce
+  if (!nonce) throw new Error(t("v2.start.failed"))
+  noteFork(code, nonce)
   const started = await startHere({
     code,
     handle,
