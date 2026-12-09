@@ -15,6 +15,7 @@ import { sendsInTurn } from "@kiwi/app/send-order.ts"
 import { markSeenIn, roomsFrom, seenIn, sendFrom, useSeen } from "@kiwi/app/threads.ts"
 import { useNewMembers, useNewPowers } from "~/live/defaults"
 import { kept, useKept } from "~/live/keep"
+import { leadStarts, pendingSince } from "~/live/lead-start"
 import { withReach } from "~/live/reach"
 import { capUnsent, changeUnsent, landedOut, newSendId, nextUnsentKey, ownMedia, resendDue, retryUnsent, unsentBlock, unsentIn } from "~/live/unsent"
 import { asksOf, directsOf, groupsOf, issuesOf, leftOutOf, messagesOf, formerOf, rowCache, nextOf, peopleOf, prsOf, roomsOf, taskMentionsOf, theirsOf, type Pending } from "~/live/map"
@@ -229,6 +230,8 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
 
   const checkpoints = useStable(useMemo(() => checkpointRoundOf(state), [state]))
   const trusted = !isOwner && fullyTrusted(state.members.get(me))
+  const lastStart = pendingSince(useSyncExternalStore(leadStarts.subscribe, leadStarts.get).get(code))
+  const startingSince = isOwner && !state.lead ? lastStart : undefined
   const channel = useMemo(
     (): Channel => ({
       code,
@@ -240,6 +243,7 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
       ...(trusted ? { youTrusted: true } : {}),
       you: me,
       ...(state.lead ? { lead: state.lead } : {}),
+      ...(startingSince !== undefined ? { starting: startingSince } : {}),
       ...(state.charter ? { goal: state.charter.text } : {}),
       ...(facts.length ? { facts } : {}),
       ...(next ? { next } : {}),
@@ -293,6 +297,7 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
       isOwner,
       me,
       state.lead,
+      startingSince,
       state.charter,
       facts,
       next,
