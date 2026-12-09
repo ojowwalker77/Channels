@@ -6,6 +6,7 @@ import { PRESETS } from "@kiwi/core/presets.ts"
 import { relayUrl } from "@kiwi/secrets/relay.ts"
 import { bridge } from "@kiwi/secrets/secrets.ts"
 import { t } from "~/i18n/i18n"
+import { ownerKey, startingLead } from "~/live/lead-start"
 import { letIn } from "~/live/manage"
 import { owner } from "~/live/run"
 import { openedRun, runWhenOpened, type Run } from "~/live/store"
@@ -69,7 +70,8 @@ const admitting = new Set<string>()
 export async function admitSpawned(run: Run): Promise<number> {
   if (!run.isOwner) return 0
   const lead = leadKey(run)
-  const ours = run.requests.filter((r) => spawnedByLead(r, lead) && !admitting.has(r.id))
+  const owner = ownerKey(run.roster)
+  const ours = run.requests.filter((r) => (spawnedByLead(r, lead) || startingLead(r, owner, run.state.lead)) && !admitting.has(r.id))
   for (const r of ours) {
     admitting.add(r.id)
     try {

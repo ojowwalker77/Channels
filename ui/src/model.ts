@@ -658,6 +658,7 @@ export interface Channel {
   youTrusted?: boolean
   you: string
   lead?: string
+  starting?: true
   goal?: string
   facts?: Fact[]
   next?: string

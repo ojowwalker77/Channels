@@ -179,7 +179,7 @@ export function NoCoordinator({ channel }: { channel: Channel }) {
     const late = window.setTimeout(() => mark(channel.code, { kind: "failed", why: t("v2.new.start.late") }), JOIN_WAIT_MS)
     return () => window.clearTimeout(late)
   }, [now?.kind, channel.code])
-  if (now?.kind === "starting")
+  if (now?.kind === "starting" || (channel.starting && now?.kind !== "failed"))
     return (
       <div className="v2-new is-inline" role="status">
         <p className="v2-new-wait">
