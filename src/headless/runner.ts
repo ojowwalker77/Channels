@@ -27,6 +27,18 @@ const QUICK_END_MS = 30_000;
 const BACKOFF_MS = 5_000;
 const BACKOFF_MAX_MS = 5 * 60_000;
 const FRESH_AFTER = 3;
+const STALL_MS = 20 * 60_000;
+const RENUDGE_MS = 30_000;
+const RENUDGE_MAX_MS = 10 * 60_000;
+
+const knob = (name: string, fallback: number): number => {
+  const raw = process.env[name] ?? "";
+  return /^[1-9]\d*$/.test(raw) ? Number(raw) : fallback;
+};
+
+export function renudgeDelay(tries: number, first = RENUDGE_MS): number {
+  return Math.min(RENUDGE_MAX_MS, first * 2 ** Math.max(0, tries));
+}
 
 class SeatHoldError extends Error {}
 
@@ -120,6 +132,8 @@ const logEvent = (e: AgentEvent): string => {
 interface Live {
   busy: boolean;
   exited: boolean;
+  lastAt: number;
+  failed: boolean;
   session?: string;
 }
 
@@ -127,6 +141,7 @@ function watch(agent: AgentSession, live: Live, seat: HeadlessSeat): void {
   void (async () => {
     for await (const e of agent.events) {
       process.stderr.write(`${new Date().toISOString()} ${agent.provider}: ${logEvent(e)}\n`);
+      live.lastAt = Date.now();
       if (e.type === "started") {
         live.session = e.sessionId;
         try {
@@ -135,7 +150,10 @@ function watch(agent: AgentSession, live: Live, seat: HeadlessSeat): void {
           // The list of runners can't be written now: a restart then starts a fresh session.
         }
       }
-      if (e.type === "turn-end") live.busy = false;
+      if (e.type === "turn-end") {
+        live.busy = false;
+        live.failed = !e.ok;
+      }
       if (e.type === "exit") live.exited = true;
     }
     live.exited = true;
@@ -161,6 +179,8 @@ const serve = (seat: HeadlessSeat, stop: { asked: boolean }): Effect.Effect<void
   Effect.gen(function* () {
     const shim = kiwiShim(join(home(), "bin"), selfArgv());
     const env = agentEnv(process.env, seat, shim);
+    const stallMs = knob("KIWI_TURN_STALL_MS", STALL_MS);
+    const renudgeMs = knob("KIWI_RENUDGE_MS", RENUDGE_MS);
     let resume: string | undefined = sessionOf(seat.alias, seat.me);
     let quickEnds = 0;
     if (resume) yield* say(`resuming session ${resume}`);
@@ -205,16 +225,24 @@ const serve = (seat: HeadlessSeat, stop: { asked: boolean }): Effect.Effect<void
         ...(seat.effort ? { effort: seat.effort } : {}),
         ...(resume ? { resume } : {}),
       });
-      const live: Live = { busy: true, exited: false };
+      const live: Live = { busy: true, exited: false, lastAt: Date.now(), failed: false };
       watch(agent, live, seat);
       const began = Date.now();
       const stopAgent = Effect.suspend(() => (live.exited ? Effect.void : Effect.promise(() => agent.stop()).pipe(Effect.flatMap((code) => say(`stopped ${seat.provider} (${code ?? "signal"})`)))));
       const pollLoop = Effect.gen(function* () {
         let outage = 0;
         let nextPollAt = 0;
+        let tries = 0;
+        let renudgeAt: number | null = null;
         while (!stop.asked && !live.exited) {
           yield* sleepWhile(POLL_MS, () => !stop.asked && !live.exited);
-          if (stop.asked || live.exited || live.busy) continue;
+          if (stop.asked || live.exited) continue;
+          if (live.busy) {
+            const quiet = Date.now() - live.lastAt;
+            if (quiet < stallMs) continue;
+            yield* say(`${seat.provider} gave no sign of life for ${Math.round(quiet / 1000)}s in a turn; restarting it`);
+            return;
+          }
           if (outage > 0 && Date.now() < nextPollAt) continue;
           const step = yield* Effect.exit(
             Effect.gen(function* () {
@@ -238,10 +266,29 @@ const serve = (seat: HeadlessSeat, stop: { asked: boolean }): Effect.Effect<void
           if (seen.forMe !== heard) yield* say(`${seen.forMe} unread for ${seat.me}`);
           heard = seen.forMe;
           const next = nudge(seen, seat.me, last);
+          const stuck = !next.text && next.key !== null && next.key === last && (live.failed || seen.forMe > 0);
           last = next.key;
-          if (!next.text) continue;
+          if (next.text) {
+            tries = 0;
+            renudgeAt = null;
+          } else if (!stuck) {
+            renudgeAt = null;
+            continue;
+          } else if (renudgeAt === null) {
+            renudgeAt = Date.now() + renudgeDelay(tries, renudgeMs);
+            continue;
+          } else if (Date.now() < renudgeAt) continue;
+          const text = next.text ?? nudge(seen, seat.me, null).text;
+          if (!text) continue;
+          if (!next.text) {
+            tries++;
+            renudgeAt = null;
+            yield* say(`${live.failed ? "the last turn failed" : `${seen.forMe} still unread`}; nudging ${seat.me} again`);
+          }
           live.busy = true;
-          agent.send(next.text);
+          live.failed = false;
+          live.lastAt = Date.now();
+          agent.send(text);
         }
       });
       yield* Effect.ensuring(pollLoop, stopAgent);
