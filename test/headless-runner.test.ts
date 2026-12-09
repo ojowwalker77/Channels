@@ -96,11 +96,24 @@ describe("the runner's process plumbing", () => {
       CLAUDE_CODE_SESSION_ATTENDED: "1",
       CLAUDE_CODE_STARTER_READS_FOLDER_SETTINGS: "1",
       CLAUDE_CODE_USE_BEDROCK: "1",
+      CLAUDE_CODE_OAUTH_TOKEN: "oat",
+      CLAUDE_CODE_SESSION_ACCESS_TOKEN: "sat",
       ANTHROPIC_API_KEY: "sk",
       HOME: "/h",
     };
     const env = agentEnv(host, { alias: "app", me: "ana", token: "tok", path: "/usr/bin" }, "/k/bin");
-    expect(Object.keys(env).sort()).toEqual(["ANTHROPIC_API_KEY", "CLAUDE_CODE_USE_BEDROCK", "HOME", "KIWI_AS", "KIWI_CHANNEL", "KIWI_HEADLESS", "KIWI_SEAT_TOKEN", "PATH"]);
+    expect(Object.keys(env).sort()).toEqual([
+      "ANTHROPIC_API_KEY",
+      "CLAUDE_CODE_OAUTH_TOKEN",
+      "CLAUDE_CODE_SESSION_ACCESS_TOKEN",
+      "CLAUDE_CODE_USE_BEDROCK",
+      "HOME",
+      "KIWI_AS",
+      "KIWI_CHANNEL",
+      "KIWI_HEADLESS",
+      "KIWI_SEAT_TOKEN",
+      "PATH",
+    ]);
   });
 
   test("restarts back off, capped", () => {

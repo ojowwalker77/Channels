@@ -67,7 +67,7 @@ export function kiwiShim(dir: string, self: readonly string[]): string {
   return dir;
 }
 
-const HOST_SESSION = ["REX_", "CLAUDE_CODE_BRIDGE_", "CLAUDE_CODE_CHILD_", "CLAUDE_CODE_MESSAGING_", "CLAUDE_CODE_SESSION_", "CLAUDE_CODE_STARTER_"];
+const HOST_SESSION = ["REX_", "CLAUDE_CODE_BRIDGE_", "CLAUDE_CODE_CHILD_", "CLAUDE_CODE_MESSAGING_", "CLAUDE_CODE_STARTER_"];
 
 export const hostSessionVar = (key: string): boolean => HOST_SESSION.some((p) => key.startsWith(p));
 
