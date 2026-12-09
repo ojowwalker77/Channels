@@ -11,7 +11,7 @@ import { mutate, store, upsertComputer } from "../store.ts";
 
 const OS_NAMES: Partial<Record<NodeJS.Platform, string>> = { darwin: "macOS", linux: "Linux", win32: "Windows" };
 
-const label = () => os.hostname().split(".")[0] || "this computer";
+export const deviceLabel = (): string => os.hostname().split(".")[0] || "this computer";
 export const osName = (): string => OS_NAMES[process.platform] ?? process.platform;
 const who = () => publicPerson(store.person) ?? store.enrolled ?? null;
 const person = () => (store.person ? { name: store.person.name, pk: store.person.pk, sk: store.person.sk, xpk: store.person.xpk, xsk: store.person.xsk } : null);
@@ -28,7 +28,7 @@ export function storeDeviceHost(): DeviceHost {
     saveLinks: (links) => mutate((s) => (s.deviceLinks = links)),
     channels: () => store.channels.flatMap((c) => (c.code ? [{ label: c.label, code: c.code }] : [])),
     computer: upsertComputer,
-    label,
+    label: deviceLabel,
     os: osName,
     wipe: () =>
       mutate((s) => {
@@ -63,7 +63,7 @@ export function devicesCalls(
     token: () => signInToken(),
     who: () => (freshPerson(store) ? null : who()),
     enrolled: (grant, device) => mutate((s) => takeLinked(s, grant, device)),
-    label,
+    label: deviceLabel,
     os: osName,
   });
   return {

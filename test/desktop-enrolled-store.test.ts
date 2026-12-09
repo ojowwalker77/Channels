@@ -51,6 +51,19 @@ test("the app holding the person key proves joins with its device claim too, nev
   const { claim } = await asked({ type: "prove", id: 2, code, memberPk: member.pk });
   expect(claim?.person).toBeUndefined();
   expect(await checkDevice(claim?.device, roomId, member.pk)).toMatchObject({ person: person.pk, device: { device: device.pk } });
+});
+
+test("the app holding the person key and no device yet makes its device to prove its first join, so it joins as a person (T686)", async () => {
+  const person = await withExchangeKey(await generateIdentity("Jow"));
+  const held = { name: "Jow", pk: person.pk, sk: person.sk, xpk: person.xpk!, xsk: person.xsk! };
   openStore({ where: () => "/data/kiwi-store.bin", load: () => ({ ok: true, file: { person: held }, resave: false }), save: () => {} });
-  expect((await asked({ type: "prove", id: 3, code, memberPk: member.pk })).claim).toBeNull();
+  const roomId = newRoomId();
+  const code = encodeJoinCode({ roomId, ownerFp: await ownerFingerprint(person.pk) });
+  const member = await generateIdentity("jow");
+  const { claim } = await asked({ type: "prove", id: 3, code, memberPk: member.pk });
+  expect(claim?.person).toBeUndefined();
+  const made = await checkDevice(claim?.device, roomId, member.pk);
+  expect(made).toMatchObject({ person: person.pk, device: { as: "desktop" } });
+  const again = await asked({ type: "prove", id: 4, code, memberPk: member.pk });
+  expect((await checkDevice(again.claim?.device, roomId, member.pk))?.device.device).toBe(made!.device.device);
 });

@@ -1,10 +1,12 @@
-import { claimDevice } from "@kiwi/core/devices.ts";
+import { claimDevice, rootLink, type DeviceLink } from "@kiwi/core/devices.ts";
+import { generateIdentity, withExchangeKey, type Identity } from "@kiwi/core/identity.ts";
 import { decodeJoinCode } from "@kiwi/core/crypto.ts";
 import type { JoinClaims } from "@kiwi/core/membership.ts";
 import { tokenForRelay } from "./github-flow.ts";
 import { acceptSeat, withAccess } from "./guard.ts";
 import type { KeysToHost } from "./keys-server.ts";
-import { mutate, store } from "./store.ts";
+import { deviceLabel, osName } from "./ipc/devices.ts";
+import { mutate, requirePerson, store } from "./store.ts";
 
 export type KeysAsk = Exclude<KeysToHost, { type: "flushed" | "pong" }>;
 
@@ -12,6 +14,19 @@ export interface KeysAnswer {
   error?: string;
   claim?: JoinClaims | null;
   token?: string | null;
+}
+
+async function ownDevice(): Promise<{ device: Identity; links: DeviceLink[] } | null> {
+  if (store.device && store.deviceLinks?.length) return { device: store.device, links: store.deviceLinks };
+  if (store.enrolled || !store.person?.xsk) return null;
+  const device = store.device?.xsk ? store.device : await withExchangeKey(await generateIdentity(store.person.name));
+  const links = [await rootLink(requirePerson(), { pk: device.pk, xpk: device.xpk!, label: deviceLabel(), os: osName(), as: "desktop" })];
+  if (store.device && store.deviceLinks?.length) return { device: store.device, links: store.deviceLinks };
+  mutate((s) => {
+    s.device = device;
+    s.deviceLinks = links;
+  });
+  return { device, links };
 }
 
 export function answerKeys(m: KeysAsk, done: (extra?: KeysAnswer) => void): void {
@@ -30,9 +45,9 @@ export function answerKeys(m: KeysAsk, done: (extra?: KeysAnswer) => void): void
       case "githubToken":
         return void tokenForRelay(store.relayUrl, store.github).then((token) => done({ token }), fail);
       case "prove":
-        if (store.device && store.deviceLinks?.length)
-          return void claimDevice(store.device, store.deviceLinks, decodeJoinCode(m.code).roomId, m.memberPk).then((device) => done({ claim: { device } }), fail);
-        return done({ claim: null });
+        return void ownDevice()
+          .then((own) => (own ? claimDevice(own.device, own.links, decodeJoinCode(m.code).roomId, m.memberPk) : null))
+          .then((device) => done({ claim: device ? { device } : null }), fail);
     }
   } catch (e) {
     fail(e);
