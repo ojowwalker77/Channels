@@ -1,4 +1,4 @@
-import type { AgentStart, AgentStarted } from "@kiwi/core/agent-start.ts"
+import type { AgentStart, AgentStarted, AgentStopped } from "@kiwi/core/agent-start.ts"
 import type { SpawnHarness } from "@kiwi/core/spawn-harnesses.ts"
 import { freeHandle } from "@kiwi/core/handles.ts"
 import { peekInvite } from "@kiwi/core/invite.ts"
@@ -7,12 +7,14 @@ import { relayUrl } from "@kiwi/secrets/relay.ts"
 import { bridge } from "@kiwi/secrets/secrets.ts"
 import { t } from "~/i18n/i18n"
 import { cancelStarts, dropStart, forgetStarts, leadPass, liveStart, noteNonce, ownerKey, startingLead, startsOf } from "~/live/lead-start"
+import { forkStarted, noteFork } from "~/live/fork-starts"
 import { letIn } from "~/live/manage"
 import { owner } from "~/live/run"
 import { runWhenOpened, type Run } from "~/live/store"
 import type { JoinRequest } from "@kiwi/core/membership.ts"
 
 const DEV_START = "/__kiwi/spawn"
+const DEV_STOP = "/__kiwi/stop"
 const OPEN_WAIT_MS = 15_000
 
 export interface CoordinatorPick {
@@ -30,6 +32,18 @@ async function startHere(start: AgentStart): Promise<AgentStarted> {
     const body = (await r.json().catch(() => null)) as (AgentStarted & { error?: string }) | null
     if (!r.ok || !body || body.error) throw new Error(body?.error || t("v2.start.failed"))
     return body
+  }
+  throw new Error(t(b ? "v2.start.needs.update" : "v2.start.desktop.only"))
+}
+
+export async function stopAgent(code: string, handle: string): Promise<AgentStopped> {
+  const b = bridge()
+  if (b && typeof b.stopAgent === "function") return b.stopAgent({ code, handle })
+  if (!b && import.meta.env.DEV) {
+    const r = await fetch(DEV_STOP, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ code, handle }) })
+    const body = (await r.json().catch(() => null)) as { stopped?: AgentStopped; error?: string } | null
+    if (!r.ok || !body?.stopped) throw new Error(body?.error || t("v2.stop.failed"))
+    return body.stopped
   }
   throw new Error(t(b ? "v2.start.needs.update" : "v2.start.desktop.only"))
 }
@@ -58,7 +72,8 @@ export async function admitSpawned(run: Run): Promise<number> {
     }
   }
   if (run.state.lead) forgetStarts(run.code)
-  const ours = [...run.requests.filter((r) => spawnedByLead(r, lead)), ...(pass.admit ? [pass.admit] : [])].filter((r) => !admitting.has(r.id))
+  const owned = ownerKey(run.roster)
+  const ours = [...run.requests.filter((r) => spawnedByLead(r, lead) || forkStarted(r, run.code, owned)), ...(pass.admit ? [pass.admit] : [])].filter((r) => !admitting.has(r.id))
   for (const r of ours) {
     admitting.add(r.id)
     try {
@@ -74,13 +89,42 @@ export async function admitSpawned(run: Run): Promise<number> {
   return ours.length + pass.deny.length
 }
 
-export async function cancelStart(code: string): Promise<void> {
-  const run = owner(code)
+export async function cancelOn(run: Pick<Run, "roster" | "requests" | "refreshRequests"> & { ch: Pick<Run["ch"], "deny"> }, code: string): Promise<void> {
   const starts = startsOf(code)
   const owned = ownerKey(run.roster)
   cancelStarts(code)
-  for (const r of run.requests.filter((x) => startingLead(x, owned, starts))) await run.ch.deny(r.id)
-  await run.refreshRequests().catch(() => {})
+  for (const r of run.requests.filter((x) => startingLead(x, owned, starts)))
+    await run.ch.deny(r.id).catch(() => {
+      // The start is already cancelled here, so its request is never let in; a deny that fails only leaves it waiting to expire.
+    })
+  await run.refreshRequests().catch(() => {
+    // The list catches up on the next refresh.
+  })
+}
+
+export const cancelStart = (code: string): Promise<void> => cancelOn(owner(code), code)
+
+export async function startFork(code: string, pick: CoordinatorPick, commit: string, nick: string): Promise<AgentStarted> {
+  const run = owner(code)
+  const handle = freeHandle(run.roster)
+  const invite = await run.ch.mintInvite({ handle, nick })
+  const nonce = peekInvite(invite)?.nonce
+  if (!nonce) throw new Error(t("v2.start.failed"))
+  noteFork(code, nonce)
+  const started = await startHere({
+    code,
+    handle,
+    folder: pick.folder,
+    invite,
+    harness: pick.harness,
+    nick,
+    relay: relayUrl(),
+    commit,
+    ...(pick.model ? { model: pick.model } : {}),
+    ...(pick.effort ? { effort: pick.effort } : {}),
+  })
+  if (!started.branch) throw new Error(t("v2.start.needs.update"))
+  return started
 }
 
 export async function startCoordinator(code: string, pick: CoordinatorPick, id: string): Promise<AgentStarted | null> {

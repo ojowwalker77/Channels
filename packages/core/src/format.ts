@@ -176,6 +176,8 @@ export function describeEvent(m: Message, state?: ChannelState, nameOf: (handle:
       return say("room.leave");
     case "doc.open":
       return say("doc.open", { thread: inlineText(ev.thread, 60) });
+    case "turn":
+      return ev.commit ? say("turn", { session: ev.session.slice(0, 8), commit: ev.commit.slice(0, 7) }) : say("turn.nocommit", { session: ev.session.slice(0, 8) });
     case "room.rename": {
       // Rooms are named by id in the event; say which one it was, by its name now if it has another.
       const now = state?.rooms.get(ev.id)?.name;
@@ -1010,6 +1012,7 @@ export function formatTask(state: ChannelState, t: Frozen<Task>, now = Date.now(
   if (t.from !== undefined) out.push(`  from ${taskId(t.from)}${state.tasks.get(t.from) ? `: ${inlineText(state.tasks.get(t.from)!.title, 120)}` : ""}`);
   const followUps = [...state.tasks.values()].filter((x) => x.from === t.id).map((x) => taskId(x.id));
   if (followUps.length) out.push(`  follow-ups: ${followUps.join(", ")}`);
+  if (t.needs?.length) out.push(`  needs: ${t.needs.join(", ")}`);
   if (t.areas?.length) out.push(`  folders it changed: ${t.areas.map((a) => inlineText(a, 120)).join(", ")}`);
   if (t.issue) out.push(`  issue: ${t.issue.repo}#${t.issue.number}${issueOf(state.github, t.issue)?.state === "closed" ? " (closed)" : ""}; ${issueLinkText(state)}`);
   if (t.review)

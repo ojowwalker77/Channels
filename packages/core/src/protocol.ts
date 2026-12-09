@@ -280,7 +280,7 @@ export type Event =
    * A task. `review`: who must approve it before it's done (a member's name, or "*" for anyone who hasn't
    * worked on it). Logs from older clients may also carry `after`, `needs` and `handoff`: they're ignored.
    */
-  | { op: "task.add"; title: string; detail?: string; owner?: string; review?: string; issue?: IssueRef; from?: number; then?: Landing; steps?: StepSpec[]; lander?: string }
+  | { op: "task.add"; title: string; detail?: string; owner?: string; review?: string; issue?: IssueRef; from?: number; then?: Landing; steps?: StepSpec[]; lander?: string; needs?: string[] }
   | { op: "task.claim"; task: number }
   | {
       op: "task.update";
@@ -300,6 +300,7 @@ export type Event =
       proof?: { url: string; label?: string };
       run?: { id: string; started?: number };
       areas?: string[];
+      needs?: string[];
       checkpoint?: true;
       then?: Landing;
       lander?: string | null;
@@ -345,7 +346,7 @@ export type Event =
   /** Coordinator-only mode is gone. Older logs still carry these; they fold to nothing. */
   | { op: "mode.set"; coordinatorOnly: boolean; strict: boolean }
   /** Owner only: a room in this channel. Its id never changes; the name is a label (room.rename). */
-  | { op: "room.create"; id: string; name: string; members?: RoomMember[]; dm?: true; self?: true }
+  | { op: "room.create"; id: string; name: string; members?: RoomMember[]; dm?: true; self?: true; forkedFrom?: ForkedFrom }
   | { op: "room.members"; id: string; name: string; members: RoomMember[]; dm?: true; self?: true }
   | { op: "room.seal"; id: string; n: number; keys: string[]; meta: { iv: string; ct: string }; proof?: string }
   | { op: "room.msg"; room: string; n: number; iv: string; ct: string }
@@ -353,6 +354,7 @@ export type Event =
   | { op: "room.rename"; id: string; name: string }
   | { op: "room.leave"; id: string }
   | { op: "doc.open"; thread: string; th: string }
+  | { op: "turn"; session: string; at: number; commit?: string; branch?: string; ok?: boolean; harness?: string; model?: string; cost?: number; tokens?: number }
   /**
    * Owner only: what this channel is for and where its limits are (null clears it). Every agent is
    * shown it as the scope it works within; a request outside it is escalated to a person, not done.
@@ -463,6 +465,8 @@ export function isGifReaction(x: string): boolean {
 }
 
 const OVERLAY_OPS: ReadonlySet<string> = new Set(["react", "msg.edit", "msg.delete"]);
+const TURN_SESSION_RE = /^[\w.:-]{1,128}$/;
+const TURN_COMMIT_RE = /^[0-9a-f]{7,64}$/;
 
 export function isOverlay(m: Pick<Message, "kind" | "ev">): boolean {
   return m.kind === "event" && !!m.ev && OVERLAY_OPS.has(m.ev.op);
@@ -494,6 +498,7 @@ const QUIET_OPS: ReadonlySet<string> = new Set([
   "spec.set",
   "doc.open",
   "task.snapshot",
+  "turn",
 ]);
 
 export const isRunning = (i: GithubNote): boolean => (i.event === "check_run" || i.event === "workflow_run") && i.conclusion === undefined;
@@ -502,6 +507,23 @@ const nothingNew = (items: readonly GithubNote[]): boolean => items.length > 0 &
 
 export function isQuiet(m: Pick<Message, "kind" | "ev" | "newer">): boolean {
   return m.kind === "event" && (m.newer !== undefined || (!!m.ev && (QUIET_OPS.has(m.ev.op) || (m.ev.op === "room.create" && m.ev.self === true) || (m.ev.op === "github" && nothingNew(m.ev.items)))));
+}
+
+/** A room started from another at a point in time: the original room and that time (ms). */
+export interface ForkedFrom {
+  room: string;
+  at: number;
+}
+
+const FORK_ROOM_MAX = 64;
+
+/** A fork mark as an older client may have sent it: kept only when well formed, never a reason to refuse the room. */
+export function cleanForkedFrom(x: unknown): ForkedFrom | undefined {
+  if (!x || typeof x !== "object") return undefined;
+  const f = x as Record<string, unknown>;
+  if (typeof f.room !== "string" || !f.room || f.room.length > FORK_ROOM_MAX || /[\u0000-\u001f\u007f]/.test(f.room)) return undefined;
+  if (typeof f.at !== "number" || !Number.isSafeInteger(f.at) || f.at < 0) return undefined;
+  return { room: f.room, at: f.at };
 }
 
 /** What a member says about itself (see the card event). Every field is optional and short. */
@@ -660,6 +682,8 @@ export interface IssueRef {
 export const MAX_AREAS = 20;
 const AREA_RE = /^(?!(?:.*\/)?\.\.?(?:\/|$))[\w.@+-]+(?:\/[\w.@+-]+)*$/;
 
+const NEED_RE = /^[a-z0-9][a-z0-9._+-]{0,39}$/;
+const isNeeds = (x: unknown): x is string[] => Array.isArray(x) && x.length <= 20 && x.every((t) => typeof t === "string" && NEED_RE.test(t));
 const isAreas = (x: unknown): x is string[] => Array.isArray(x) && x.length <= MAX_AREAS && x.every((a) => typeof a === "string" && a.length <= 120 && AREA_RE.test(a));
 
 function isIssueRef(x: unknown): x is IssueRef {
@@ -1009,7 +1033,7 @@ export interface NewerEvent {
 
 export type WirePayload = Omit<Payload, "ev"> & { ev?: Event | NewerEvent };
 
-export const EVENT_OPS_VERSION = 35;
+export const EVENT_OPS_VERSION = 36;
 
 export const TASK_WAIT_REASON_MAX = 200;
 
@@ -1211,7 +1235,8 @@ function eventCheck(ev: unknown): boolean | null {
         opt(e.then, isLanding) &&
         opt(e.steps, wellFormedStepSpecs) &&
         (e.then === undefined || e.steps === undefined) &&
-        opt(e.lander, (x): x is string => str(x, 64))
+        opt(e.lander, (x): x is string => str(x, 64)) &&
+        opt(e.needs, isNeeds)
       );
     case "task.claim":
     case "task.first":
@@ -1266,6 +1291,7 @@ function eventCheck(ev: unknown): boolean | null {
         (e.summary === undefined || (e.state === "review" && str(e.summary, REVIEW_SUMMARY_MAX_LENGTH) && e.summary.trim().length > 0)) &&
         (e.body === undefined || (e.body === "review" && e.verdict !== undefined)) &&
         opt(e.areas, isAreas) &&
+        opt(e.needs, isNeeds) &&
         (e.checkpoint === undefined || (e.checkpoint === true && str(e.note, CHECKPOINT_MAX_LENGTH) && e.note.trim().length > 0)) &&
         opt(e.then, isLanding) &&
         (e.lander === undefined || e.lander === null || str(e.lander, 64)) &&
@@ -1428,6 +1454,20 @@ function eventCheck(ev: unknown): boolean | null {
       return n(e.seq) && (e.seq as number) > 0;
     case "room.leave":
       return str(e.id, 64);
+    case "turn":
+      return (
+        typeof e.session === "string" &&
+        TURN_SESSION_RE.test(e.session) &&
+        Number.isSafeInteger(e.at) &&
+        (e.at as number) > 0 &&
+        opt(e.commit, (x): x is string => typeof x === "string" && TURN_COMMIT_RE.test(x)) &&
+        opt(e.branch, (x): x is string => str(x, 200) && !/[\s\r\n]/.test(x)) &&
+        opt(e.ok, (x): x is boolean => typeof x === "boolean") &&
+        opt(e.harness, (x): x is string => str(x, 120)) &&
+        opt(e.model, (x): x is string => str(x, 120)) &&
+        opt(e.cost, (x): x is number => typeof x === "number" && Number.isFinite(x) && x >= 0 && x <= 1_000_000) &&
+        opt(e.tokens, (x): x is number => Number.isSafeInteger(x) && (x as number) >= 0)
+      );
     case "doc.open":
       return str(e.thread, MAX_DOC_THREAD) && (e.thread as string).length > 0 && typeof e.th === "string" && DOC_THREAD_RE.test(e.th);
     case "member.gone":

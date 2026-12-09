@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react"
 
 import { harnessName } from "@kiwi/app/harness.ts"
-import type { SpawnHarness } from "@kiwi/core/spawn-harnesses.ts"
+import { isSpawnHarness, type SpawnHarness } from "@kiwi/core/spawn-harnesses.ts"
 
 import { t } from "~/i18n/i18n"
-import { autofocus, cx } from "~/kit/bits"
+import { autofocus } from "~/kit/bits"
 import { HarnessLogo } from "~/kit/harness-logo"
 import { Icon } from "~/kit/icons"
 import { kitOf, spawnChoices } from "~/live/harness-rows"
@@ -12,12 +12,17 @@ import { store } from "~/live/value"
 import type { Actions, Channel } from "~/model"
 import { useActions, useApp, useGo } from "~/nav"
 import { ModelPick } from "~/v2/model-pick"
+import { Pick } from "~/v2/pick"
 import { useTrap } from "~/v2/trap"
+import { plainWhy } from "~/v2/why"
 
 const FOLDER_KEY = "kiwi:v2:folder"
+const PICK_KEY = "kiwi:v2:coordinator"
 const JOIN_WAIT_MS = 3 * 60_000
 
-type Starting = { kind: "starting" } | { kind: "failed"; why: string }
+const waitLeft = (since: number | undefined): number => (since === undefined ? JOIN_WAIT_MS : JOIN_WAIT_MS - (Date.now() - since))
+
+type Starting = { kind: "starting"; log?: string } | { kind: "failed"; why: string }
 
 const starts = store<ReadonlyMap<string, Starting>>(new Map())
 
@@ -28,20 +33,37 @@ function mark(code: string, s: Starting | null): void {
   starts.set(next)
 }
 
-function lastFolder(): string {
+const word = (v: unknown): string | undefined => (typeof v === "string" && v.trim() ? v.trim() : undefined)
+
+export function readPick(folder: string | null, saved: string | null): Pick {
+  let said: Record<string, unknown> = {}
   try {
-    return localStorage.getItem(FOLDER_KEY) ?? ""
+    const parsed: unknown = JSON.parse(saved ?? "null")
+    if (parsed && typeof parsed === "object") said = parsed as Record<string, unknown>
   } catch {
-    // Storage can be off: the field starts empty.
-    return ""
+    // A pick saved by another version that doesn't parse starts from the defaults.
+  }
+  const harness = isSpawnHarness(said["harness"]) ? said["harness"] : "claude"
+  const model = word(said["model"])
+  const effort = word(said["effort"])
+  return { folder: folder ?? "", harness, ...(model ? { model } : {}), ...(effort ? { effort } : {}) }
+}
+
+function lastPick(): Pick {
+  try {
+    return readPick(localStorage.getItem(FOLDER_KEY), localStorage.getItem(PICK_KEY))
+  } catch {
+    // Storage can be off: the fields start empty, on Claude Code.
+    return readPick(null, null)
   }
 }
 
-function keepFolder(folder: string): void {
+function keepPick(pick: Pick): void {
   try {
-    localStorage.setItem(FOLDER_KEY, folder)
+    localStorage.setItem(FOLDER_KEY, pick.folder.trim())
+    localStorage.setItem(PICK_KEY, JSON.stringify({ harness: pick.harness, ...(pick.model ? { model: pick.model } : {}), ...(pick.effort ? { effort: pick.effort } : {}) }))
   } catch {
-    // Storage can be off: next time the field starts empty, nothing else changes.
+    // Storage can be off: next time the fields start empty, nothing else changes.
   }
 }
 
@@ -53,17 +75,23 @@ interface Pick {
 }
 
 function usePick(): [Pick, (p: Partial<Pick>) => void] {
-  const [pick, setPick] = useState<Pick>(() => ({ folder: lastFolder(), harness: "claude" }))
+  const [pick, setPick] = useState<Pick>(lastPick)
   return [pick, (p) => setPick((was) => ({ ...was, ...p }))]
 }
 
 async function startOn(actions: Actions, code: string, pick: Pick): Promise<void> {
-  keepFolder(pick.folder.trim())
+  keepPick(pick)
   mark(code, { kind: "starting" })
   try {
-    await actions.startCoordinator(code, { folder: pick.folder.trim(), harness: pick.harness, ...(pick.model ? { model: pick.model } : {}), ...(pick.effort ? { effort: pick.effort } : {}) })
+    const log = await actions.startCoordinator(code, {
+      folder: pick.folder.trim(),
+      harness: pick.harness,
+      ...(pick.model ? { model: pick.model } : {}),
+      ...(pick.effort ? { effort: pick.effort } : {}),
+    })
+    if (log && starts.get().get(code)?.kind === "starting") mark(code, { kind: "starting", log })
   } catch (err) {
-    mark(code, { kind: "failed", why: err instanceof Error ? err.message : String(err) })
+    mark(code, { kind: "failed", why: plainWhy(err) })
   }
 }
 
@@ -79,23 +107,19 @@ function CoordinatorFields({ pick, set }: { pick: Pick; set: (p: Partial<Pick>) 
       </label>
       <div className="v2-new-field">
         <span>{t("v2.new.coordinator")}</span>
-        <div className="v2-segments" role="radiogroup" aria-label={t("v2.new.coordinator")}>
-          {spawnChoices(app.harnesses).map(({ id, installed }) => (
-            <button
-              key={id}
-              type="button"
-              role="radio"
-              aria-checked={pick.harness === id}
-              className={cx("v2-segment", pick.harness === id && "is-on")}
-              disabled={!installed}
-              title={installed ? undefined : t("v2.agents.missing", { harness: harnessName(id) })}
-              onClick={() => set({ harness: id, model: undefined, effort: undefined })}
-            >
-              <HarnessLogo harness={id} size={14} />
-              {harnessName(id)}
-            </button>
-          ))}
-        </div>
+        <Pick
+          label={t("v2.new.coordinator")}
+          className="is-field"
+          value={pick.harness}
+          options={spawnChoices(app.harnesses).map(({ id, installed }) => ({
+            id,
+            label: harnessName(id),
+            icon: <HarnessLogo harness={id} size={14} />,
+            disabled: !installed,
+            ...(installed ? {} : { note: t("v2.agents.missing", { harness: harnessName(id) }) }),
+          }))}
+          onChange={(id) => set({ harness: id as SpawnHarness, model: undefined, effort: undefined })}
+        />
         <ModelPick
           kit={kit}
           who={t("v2.agents.coordinator")}
@@ -137,7 +161,7 @@ export function NewProjectSheet() {
       void startOn(actions, code, pick)
     } catch (err) {
       setBusy(false)
-      setFailed(err instanceof Error ? err.message : String(err))
+      setFailed(plainWhy(err))
     }
   }
   return (
@@ -184,12 +208,13 @@ export function NoCoordinator({ channel }: { channel: Channel }) {
   const now = useSyncExternalStore(starts.subscribe, starts.get).get(channel.code)
   const since = channel.starting
   const waiting = now?.kind === "starting" || (since !== undefined && now?.kind !== "failed")
+  const log = now?.kind === "starting" ? now.log : undefined
   useEffect(() => {
     if (!waiting) return
-    const left = since === undefined ? JOIN_WAIT_MS : JOIN_WAIT_MS - (Date.now() - since)
-    const late = window.setTimeout(() => mark(channel.code, { kind: "failed", why: t("v2.new.start.late") }), Math.max(0, left))
+    const left = waitLeft(since)
+    const late = window.setTimeout(() => mark(channel.code, { kind: "failed", why: log ? t("v2.new.start.late.log", { log }) : t("v2.new.start.late") }), Math.max(0, left))
     return () => window.clearTimeout(late)
-  }, [waiting, since, channel.code])
+  }, [waiting, since, channel.code, log])
   if (waiting)
     return (
       <div className="v2-new is-inline" role="status">
@@ -198,6 +223,11 @@ export function NoCoordinator({ channel }: { channel: Channel }) {
           {t("v2.new.starting")}
         </p>
         <small className="v2-new-note">{t("v2.new.starting.note")}</small>
+        {log && (
+          <small className="v2-new-note">
+            {t("v2.new.starting.log")} <code className="v2-new-log">{log}</code>
+          </small>
+        )}
         {channel.youOwn && (
           <footer className="v2-new-foot is-end">
             <button
@@ -206,7 +236,7 @@ export function NoCoordinator({ channel }: { channel: Channel }) {
               onClick={() =>
                 void actions.cancelCoordinator(channel.code).then(
                   () => mark(channel.code, null),
-                  (err: unknown) => mark(channel.code, { kind: "failed", why: err instanceof Error ? err.message : String(err) })
+                  (err: unknown) => mark(channel.code, { kind: "failed", why: plainWhy(err) })
                 )
               }
             >

@@ -306,8 +306,8 @@ else {
     if (!mac) app.quit();
   });
   app.on("before-quit", (e) => {
+    if (!quitting) stopCliWork();
     quitting = true;
-    stopCliWork();
     if (flushed) return;
     e.preventDefault();
     void keys
@@ -327,6 +327,7 @@ else {
     attachKeys((m) => keys.tell(m));
     keys.start();
     listen();
+    void keepDaemon(() => quitting).catch(logMainError);
     setMenu(appMenu(process.platform, app.isPackaged), act);
     if (app.isPackaged) app.setAsDefaultProtocolClient(JOIN_SCHEME);
     powerMonitor.on("resume", () => keys.tell({ type: "nudge" }));
@@ -337,7 +338,6 @@ else {
     if (link) handleDeepLink(link);
     const tray = makeTray(path.join(app.getAppPath(), "assets"), act, null);
     attachTrayUnread((count) => tray.unread(count));
-    if (app.isPackaged || fromEnv("KIWI_EL_DAEMON") === "1") void keepDaemon(() => quitting).catch(logMainError);
     if (process.platform === "linux") hideOnClose = closeAction(await linuxTrayHost(), process.env) === "hide";
     else hideOnClose = true;
   });

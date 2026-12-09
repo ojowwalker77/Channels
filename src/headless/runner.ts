@@ -4,6 +4,9 @@ import * as Exit from "effect/Exit";
 import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { reason } from "@kiwi/core/client.ts";
+import type { Activity } from "@kiwi/core/protocol.ts";
+import { detectCard } from "../card.ts";
+import { holdListener, type HeldListener } from "../daemon/rpc.ts";
 import { openSession, type Agent, type AgentSession as ChannelSession } from "../agent.ts";
 import { isAnswer } from "../agent/shared.ts";
 import type { ChannelConfig } from "../config.ts";
@@ -15,8 +18,8 @@ import { SESSION_MARKERS } from "../loop/login-argv.ts";
 import { word } from "../up/launch.ts";
 import { briefText, nudge, RESTARTED, type Seen } from "./brief.ts";
 import type { SpawnHarness } from "@kiwi/core/spawn-harnesses.ts";
-import type { AgentEvent } from "./session.ts";
-import { clearClaim, noteSession, sessionOf } from "./registry.ts";
+import type { AgentEvent, TurnUsage } from "./session.ts";
+import { clearClaim, forgetSession, noteSession, sessionOf } from "./registry.ts";
 import { startAgent, type StartedAgent } from "./start.ts";
 
 const POLL_MS = 2_000;
@@ -28,6 +31,7 @@ const BACKOFF_MS = 5_000;
 const BACKOFF_MAX_MS = 5 * 60_000;
 const FRESH_AFTER = 3;
 const STALL_MS = 20 * 60_000;
+const ROSTER_MS = 30_000;
 const RENUDGE_MS = 30_000;
 const RENUDGE_MAX_MS = 10 * 60_000;
 const RENUDGE_LIMIT = 5;
@@ -144,6 +148,66 @@ interface Live {
   lastAt: number;
   failed: boolean;
   session?: string;
+  model?: string;
+  told?: string;
+  daemon: HeldListener;
+  turns: TurnEnded[];
+}
+
+interface TurnEnded {
+  session: string;
+  at: number;
+  ok: boolean;
+  commit?: string;
+  branch?: string;
+  harness: string;
+  model?: string;
+  cost?: number;
+  tokens?: number;
+}
+
+function gitLine(...args: string[]): string | undefined {
+  try {
+    const out = Bun.spawnSync(["git", ...args], { cwd: process.cwd(), stdout: "pipe", stderr: "ignore" });
+    const line = out.exitCode === 0 ? out.stdout.toString().trim() : "";
+    return line || undefined;
+  } catch {
+    // No git on this computer: the turn is recorded without a commit.
+    return undefined;
+  }
+}
+
+function turnEnded(live: Live, ok: boolean, seat: HeadlessSeat, usage?: TurnUsage): void {
+  if (!live.session) return;
+  const commit = gitLine("rev-parse", "HEAD");
+  const branch = commit ? gitLine("rev-parse", "--abbrev-ref", "HEAD") : undefined;
+  const model = live.model ?? seat.model;
+  live.turns.push({
+    session: live.session,
+    at: Date.now(),
+    ok,
+    harness: seat.provider,
+    ...(model ? { model } : {}),
+    ...(commit ? { commit } : {}),
+    ...(branch && branch !== "HEAD" ? { branch } : {}),
+    ...(usage?.cost !== undefined ? { cost: usage.cost } : {}),
+    ...(usage?.tokens !== undefined ? { tokens: usage.tokens } : {}),
+  });
+}
+
+const recordTurns = (s: ChannelSession, live: Live) =>
+  Effect.gen(function* () {
+    while (live.turns.length) {
+      const t = live.turns[0]!;
+      const body = t.commit ? `finished a turn in session ${t.session.slice(0, 8)} at ${t.commit.slice(0, 7)}` : `finished a turn in session ${t.session.slice(0, 8)}`;
+      const sent = yield* Effect.exit(s.send(body, { kind: "event", ev: { op: "turn", ...t } }));
+      if (Exit.isFailure(sent)) return;
+      live.turns.shift();
+    }
+  });
+
+function report(live: Live, state: Activity["state"], tool?: string): void {
+  live.daemon.report({ state, since: Date.now(), ...(tool ? { tool } : {}), ...(live.model ? { model: live.model } : {}) });
 }
 
 function watch(agent: StartedAgent, live: Live, seat: HeadlessSeat): void {
@@ -151,8 +215,11 @@ function watch(agent: StartedAgent, live: Live, seat: HeadlessSeat): void {
     for await (const e of agent.events) {
       process.stderr.write(`${new Date().toISOString()} ${agent.provider}: ${logEvent(e)}\n`);
       live.lastAt = Date.now();
+      if (e.type === "tool") report(live, "working", e.name);
       if (e.type === "started") {
         live.session = e.sessionId;
+        if (e.model) live.model = e.model;
+        report(live, live.busy ? "working" : "idle");
         try {
           noteSession(seat.alias, seat.me, e.sessionId);
         } catch {
@@ -162,20 +229,48 @@ function watch(agent: StartedAgent, live: Live, seat: HeadlessSeat): void {
       if (e.type === "turn-end") {
         live.busy = false;
         live.failed = !e.ok;
+        turnEnded(live, e.ok, seat, e.usage);
+        report(live, "idle");
       }
-      if (e.type === "exit") live.exited = true;
+      if (e.type === "exit") {
+        live.exited = true;
+        report(live, "unknown");
+      }
     }
     live.exited = true;
   })();
 }
 
-export const runHeadless = (seat: HeadlessSeat, stop: { asked: boolean }): Effect.Effect<void, unknown, Agent> =>
+export interface Stop {
+  asked: boolean;
+  afterTurn?: boolean;
+}
+
+export const runHeadless = (seat: HeadlessSeat, stop: Stop): Effect.Effect<void, unknown, Agent> =>
   Effect.gen(function* () {
     process.env[SEAT_TOKEN] = seat.token;
     yield* hold(seat);
     clearClaim(seat.alias, seat.me);
     yield* say(`holding ${seat.me} in ${seat.alias}; starting ${seat.provider}`);
-    yield* Effect.ensuring(serve(seat, stop), release(seat));
+    const daemon = yield* Effect.promise(() =>
+      holdListener({ channel: seat.alias, agent: seat.me, kind: "runner", cwd: process.cwd(), harness: seat.provider, session: null, pid: process.pid, proc: null, marks: null }),
+    );
+    yield* Effect.ensuring(
+      serve(seat, stop, daemon),
+      Effect.andThen(
+        Effect.sync(() => daemon.close()),
+        release(seat),
+      ),
+    );
+  });
+
+const dropSession = (seat: HeadlessSeat) =>
+  Effect.sync(() => {
+    try {
+      forgetSession(seat.alias, seat.me);
+    } catch {
+      // The list of runners can't be written now: a revive tries the dead session once more, then drops it the same way.
+    }
   });
 
 const release = (seat: HeadlessSeat) =>
@@ -184,20 +279,22 @@ const release = (seat: HeadlessSeat) =>
     return say(change.kind === "changed" ? `released ${seat.me} in ${seat.alias}` : `${seat.me} in ${seat.alias} wasn't held by this runner`);
   });
 
-const serve = (seat: HeadlessSeat, stop: { asked: boolean }): Effect.Effect<void, unknown, Agent> =>
+const serve = (seat: HeadlessSeat, stop: Stop, daemon: HeldListener): Effect.Effect<void, unknown, Agent> =>
   Effect.gen(function* () {
     const shim = kiwiShim(join(home(), "bin"), selfArgv());
     const env = agentEnv(process.env, seat, shim);
     const stallMs = knob("KIWI_TURN_STALL_MS", STALL_MS);
     const renudgeMs = knob("KIWI_RENUDGE_MS", RENUDGE_MS);
+    const rosterMs = knob("KIWI_ROSTER_MS", ROSTER_MS);
     let resume: string | undefined = sessionOf(seat.alias, seat.me);
     let quickEnds = 0;
     let stalls = { key: null as string | null, count: 0 };
     if (resume) yield* say(`resuming session ${resume}`);
-    while (!stop.asked) {
+    const done = () => stop.asked || !!stop.afterTurn;
+    while (!done()) {
       let opened: { s: ChannelSession; seen: Seen } | null = null;
       let bootFails = 0;
-      while (!stop.asked && !opened) {
+      while (!done() && !opened) {
         const step = yield* Effect.exit(
           Effect.gen(function* () {
             yield* hold(seat);
@@ -215,7 +312,7 @@ const serve = (seat: HeadlessSeat, stop: { asked: boolean }): Effect.Effect<void
         if (isFatal(err)) return yield* Effect.fail(err);
         bootFails++;
         if (bootFails === 1) yield* say(`can't reach the relay (${reason(err)}); retrying`);
-        yield* sleepWhile(retryDelay(bootFails), () => !stop.asked);
+        yield* sleepWhile(retryDelay(bootFails), () => !done());
       }
       if (!opened) break;
       const { s } = opened;
@@ -235,7 +332,8 @@ const serve = (seat: HeadlessSeat, stop: { asked: boolean }): Effect.Effect<void
         ...(seat.effort ? { effort: seat.effort } : {}),
         ...(resume ? { resume } : {}),
       });
-      const live: Live = { busy: true, exited: false, lastAt: Date.now(), failed: false };
+      const live: Live = { busy: true, exited: false, lastAt: Date.now(), failed: false, daemon, turns: [] };
+      report(live, "working");
       watch(agent, live, seat);
       const began = Date.now();
       let stalled = false;
@@ -245,9 +343,15 @@ const serve = (seat: HeadlessSeat, stop: { asked: boolean }): Effect.Effect<void
         let nextPollAt = 0;
         let tries = 0;
         let renudgeAt: number | null = null;
-        while (!stop.asked && !live.exited) {
-          yield* sleepWhile(POLL_MS, () => !stop.asked && !live.exited);
-          if (stop.asked || live.exited) continue;
+        let rosterAt = Date.now();
+        const quitting = () => stop.asked || (!!stop.afterTurn && !live.busy);
+        while (!quitting() && !live.exited) {
+          yield* sleepWhile(POLL_MS, () => !quitting() && !live.exited);
+          if (quitting() || live.exited) continue;
+          if (live.model && live.model !== live.told) {
+            live.told = live.model;
+            yield* Effect.ignoreCause(s.refreshCard(detectCard(), { model: live.model }));
+          }
           if (live.busy) {
             const quiet = Date.now() - Math.max(live.lastAt, agent.lastActivity());
             if (quiet < stallMs) continue;
@@ -259,6 +363,10 @@ const serve = (seat: HeadlessSeat, stop: { asked: boolean }): Effect.Effect<void
           const step = yield* Effect.exit(
             Effect.gen(function* () {
               yield* hold(seat);
+              if (Date.now() - rosterAt >= rosterMs) {
+                yield* s.members(true);
+                rosterAt = Date.now();
+              }
               return yield* look(s);
             }),
           );
@@ -275,6 +383,7 @@ const serve = (seat: HeadlessSeat, stop: { asked: boolean }): Effect.Effect<void
             outage = 0;
           }
           seen = step.value;
+          yield* recordTurns(s, live);
           if (seen.forMe !== heard) yield* say(`${seen.forMe} unread for ${seat.me}`);
           heard = seen.forMe;
           const next = nudge(seen, seat.me, last);
@@ -312,12 +421,14 @@ const serve = (seat: HeadlessSeat, stop: { asked: boolean }): Effect.Effect<void
           live.busy = true;
           live.failed = false;
           live.lastAt = Date.now();
+          report(live, "working");
           agent.send(text);
         }
       });
       yield* Effect.ensuring(pollLoop, stopAgent);
+      if (done()) break;
+      const dead = !live.session && resume !== undefined && !stalled;
       if (live.session) resume = live.session;
-      if (stop.asked) break;
       if (stalled) {
         stalls = stalls.key === last ? { key: last, count: stalls.count + 1 } : { key: last, count: 1 };
         if (stalls.count >= STALL_LIMIT) {
@@ -328,21 +439,25 @@ const serve = (seat: HeadlessSeat, stop: { asked: boolean }): Effect.Effect<void
             seen.state.lead,
             `**${seat.me} is stuck.** Its ${seat.provider} hung ${stalls.count} times on the same work, so Kiwi stopped restarting it. It starts again when something new comes in. Its log: \`${logOf(seat.me)}\``,
           );
-          while (!stop.asked) {
-            yield* sleepWhile(POLL_MS, () => !stop.asked);
+          while (!done()) {
+            yield* sleepWhile(POLL_MS, () => !done());
             const step = yield* Effect.exit(look(s));
             if (Exit.isSuccess(step) && nudge(step.value, seat.me, null).key !== stalls.key) break;
           }
           stalls = { key: null, count: 0 };
           quickEnds = 0;
-          if (stop.asked) break;
+          if (done()) break;
           continue;
         }
       } else stalls = { key: null, count: 0 };
       quickEnds = Date.now() - began < QUICK_END_MS ? quickEnds + 1 : 0;
-      if (quickEnds >= FRESH_AFTER) resume = undefined;
+      if (resume && (dead || quickEnds >= FRESH_AFTER)) {
+        yield* say(dead ? `${seat.provider} couldn't resume ${resume}; dropping it` : `${seat.provider} ended ${quickEnds} times in a row; dropping ${resume}`);
+        resume = undefined;
+        yield* dropSession(seat);
+      }
       const pause = backoff(quickEnds);
       yield* say(`${seat.provider} ended; starting it again in ${Math.round(pause / 1000)}s${resume ? `, resuming ${resume}` : ", in a fresh session"}`);
-      yield* sleepWhile(pause, () => !stop.asked);
+      yield* sleepWhile(pause, () => !done());
     }
   });

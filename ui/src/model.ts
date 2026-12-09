@@ -1,4 +1,5 @@
 import type { Words } from "./words.ts"
+import type { Score } from "@kiwi/core/outcomes.ts"
 import type { SpawnHarness } from "@kiwi/core/spawn-harnesses.ts"
 import type { Kit } from "@kiwi/core/kits.ts"
 import type { TextFont } from "@kiwi/app/theme.ts"
@@ -9,6 +10,7 @@ import type { LauncherAnswer, UpChoices, UpOutcome, UpPick } from "@kiwi/core/up
 import type { Personality } from "@kiwi/core/personality.ts"
 import type { SharedWith } from "@kiwi/core/shared-seats.ts"
 import type { Reason } from "@kiwi/core/routing.ts"
+import type { Turn } from "@kiwi/core/turns.ts"
 import type { Frozen } from "@kiwi/core/state.ts"
 import type { PipeIn } from "@kiwi/core/doc/held-pipe.ts"
 import type { DocLine, DocLines } from "@kiwi/channel/kept.ts"
@@ -76,7 +78,9 @@ export interface Person {
   model?: string
   machine?: string
   specs?: string
+  platform?: string
   tools?: readonly string[]
+  has?: readonly string[]
   repo?: string
   branch?: string
   outside?: boolean
@@ -320,6 +324,17 @@ export interface Room {
   seen?: number
   members?: string[]
   muted?: true
+  forkedFrom?: { room: string; at: number }
+}
+
+export interface ForkAsk {
+  from: string
+  at: number
+  commit: string
+  folder: string
+  harness: SpawnHarness
+  model?: string
+  effort?: string
 }
 
 export interface OlderHit {
@@ -681,6 +696,7 @@ export interface Channel {
   reviewReset?: true
   tapToAnswer?: true
   mainLeadOnly?: true
+  scores?: readonly Score[]
   checkpointDaily?: Frozen<CheckpointDaily>
   checkpoints?: CheckpointRound
   landing?: string
@@ -698,6 +714,7 @@ export interface Channel {
   tasks: Task[]
   taskGroups: TaskGroup[]
   specs?: Spec[]
+  turns?: Turn[]
   specsOnly?: true
   free?: string[]
   asks: Ask[]
@@ -911,8 +928,10 @@ export interface Actions {
   joinCommand(code: string, as: { nick?: string; persona?: string }): Promise<string>
   leaveChannel(code: string): void
   newChannel(title: string): Promise<string>
-  startCoordinator(code: string, pick: { folder: string; harness: SpawnHarness; model?: string; effort?: string }): Promise<void>
+  startCoordinator(code: string, pick: { folder: string; harness: SpawnHarness; model?: string; effort?: string }): Promise<string | null>
+  forkRoom(code: string, ask: ForkAsk): Promise<string>
   cancelCoordinator(code: string): Promise<void>
+  stopAgent(code: string, handle: string): void
   inviteInfo(typed: string): Promise<InviteInfo>
   joinChannel(code: string, name?: string): Promise<string>
   setName(name: string): Promise<boolean>
