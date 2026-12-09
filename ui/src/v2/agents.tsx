@@ -70,7 +70,7 @@ function RoleRow({ channel, role }: { channel: Channel; role: RoleName }) {
           ))}
         </select>
       </div>
-      {pref && kit && (
+      {pref && (
         <ModelPick
           className="v2-role-kit"
           kit={kit}

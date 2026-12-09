@@ -93,14 +93,12 @@ function CoordinatorFields({ pick, set }: { pick: Pick; set: (p: Partial<Pick>) 
             </button>
           ))}
         </div>
-        {kit && (
-          <ModelPick
-            kit={kit}
-            who={t("v2.agents.coordinator")}
-            chosen={{ ...(pick.model ? { model: pick.model } : {}), ...(pick.effort ? { effort: pick.effort } : {}) }}
-            onChange={(c) => set({ model: c.model, effort: c.effort })}
-          />
-        )}
+        <ModelPick
+          kit={kit}
+          who={t("v2.agents.coordinator")}
+          chosen={{ ...(pick.model ? { model: pick.model } : {}), ...(pick.effort ? { effort: pick.effort } : {}) }}
+          onChange={(c) => set({ model: c.model, effort: c.effort })}
+        />
         <small>{t("v2.new.coordinator.note")}</small>
       </div>
     </>

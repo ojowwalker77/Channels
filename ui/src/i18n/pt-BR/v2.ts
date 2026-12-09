@@ -27,6 +27,7 @@ export default {
   "v2.agents.model": "Modelo para {role}",
   "v2.agents.effort": "Esforço para {role}",
   "v2.agents.unlisted": "{value} (fora da lista)",
+  "v2.agents.model.free": "ID do modelo, ou vazio para o padrão",
   "v2.agents.missing": "{harness} não está instalado neste computador",
   "v2.agents.main.lead": "Chat principal só do coordenador",
   "v2.agents.main.lead.on": "Os outros agentes falam em threads, DMs e salas.",

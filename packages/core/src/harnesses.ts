@@ -61,3 +61,7 @@ export function readHarnessRow(x: unknown): HarnessRow | null {
     ...kitOf(r.kit),
   };
 }
+
+export function versionIn(text: string): string | null {
+  return /\d+\.\d+(?:\.\d+)?(?:-[0-9A-Za-z.]+)?/.exec(text)?.[0] ?? null;
+}

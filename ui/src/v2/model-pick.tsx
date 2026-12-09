@@ -1,3 +1,4 @@
+import { useState } from "react"
 import type { Choice, Kit } from "@kiwi/core/kits.ts"
 
 import { t } from "~/i18n/i18n"
@@ -12,7 +13,38 @@ function listed(choices: Choice[], value: string): Choice[] {
   return !value || choices.some((c) => c.id === value) ? choices : [{ id: value, label: t("v2.agents.unlisted", { value }) }, ...choices]
 }
 
-export function ModelPick({ kit, chosen, who, onChange, className }: { kit: Kit; chosen: Chosen; who: string; onChange: (next: Chosen) => void; className?: string }) {
+function ModelField({ chosen, who, onChange }: { chosen: Chosen; who: string; onChange: (next: Chosen) => void }) {
+  const [text, setText] = useState(chosen.model ?? "")
+  const commit = () => {
+    const model = text.trim()
+    if (model === (chosen.model ?? "")) return
+    const rest: Chosen = chosen.effort ? { effort: chosen.effort } : {}
+    onChange(model ? { ...rest, model } : rest)
+  }
+  return (
+    <input
+      className="v2-role-pick v2-model-field"
+      aria-label={t("v2.agents.model", { role: who })}
+      placeholder={t("v2.agents.model.free")}
+      spellCheck={false}
+      autoComplete="off"
+      value={text}
+      onChange={(e) => setText(e.target.value)}
+      onBlur={commit}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") commit()
+      }}
+    />
+  )
+}
+
+export function ModelPick({ kit, chosen, who, onChange, className }: { kit: Kit | undefined; chosen: Chosen; who: string; onChange: (next: Chosen) => void; className?: string }) {
+  if (!kit?.models.length)
+    return (
+      <div className={cx("v2-model-pick", className)}>
+        <ModelField key={chosen.model ?? ""} chosen={chosen} who={who} onChange={onChange} />
+      </div>
+    )
   const model = chosen.model ?? kit.model ?? kit.models[0]?.id ?? ""
   const effort = chosen.effort ?? kit.effort ?? ""
   return (

@@ -1,10 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { readHarnessRow, type HarnessRow } from "@kiwi/core/harnesses.ts";
 import { CLAUDE_KIT, pickFrom, readKit, type Kit } from "@kiwi/core/kits.ts";
-import { codexKit, kitFromSession, kitsFor } from "../src/headless/kits.ts";
+import { versionIn } from "@kiwi/core/harnesses.ts";
+import { codexKit, kitFromSession, kitsFor, versionOf } from "../src/headless/kits.ts";
 
 const AGY_SESSION = {
   sessionId: "s-1",
@@ -96,7 +97,7 @@ describe("the catalog of models each harness runs on demand", () => {
     expect(codexKit({ CODEX_HOME: home })).toEqual({ models: [{ id: "gpt-6", label: "gpt-6" }], efforts: [{ id: "high", label: "High" }], model: "gpt-6", effort: "high" });
   });
 
-  test("an ACP harness is asked once per version and day, a version it can't read is asked every time, and the answer is kept between runs", async () => {
+  test("an ACP harness is asked once per version and day, and the answer is kept between runs", async () => {
     const was = process.env.KIWI_HOME;
     process.env.KIWI_HOME = mkdtempSync(join(tmpdir(), "kiwi-kits-"));
     try {
@@ -108,10 +109,10 @@ describe("the catalog of models each harness runs on demand", () => {
       expect(asked).toEqual(["/bin/agy"]);
       await kitsFor([row("agy", "/bin/agy", null)], 3_000, probe);
       await kitsFor([row("agy", "/bin/agy", null)], 3_500, probe);
-      expect(asked.length).toBe(3);
+      expect(asked.length).toBe(2);
       await kitsFor([row("agy", "/bin/agy", "1.1.0")], 4_000, probe);
       await kitsFor([row("agy", "/bin/agy", "1.1.0")], 4_000 + 25 * 60 * 60_000, probe);
-      expect(asked.length).toBe(5);
+      expect(asked.length).toBe(4);
       expect((await kitsFor([], 5_000, probe)).claude).toEqual(CLAUDE_KIT);
     } finally {
       if (was === undefined) delete process.env.KIWI_HOME;
@@ -142,6 +143,83 @@ describe("the catalog of models each harness runs on demand", () => {
     } finally {
       if (was === undefined) delete process.env.KIWI_HOME;
       else process.env.KIWI_HOME = was;
+    }
+  });
+
+  test("a probe that throws or rejects leaves the harness without a catalog, and never takes the daemon down", async () => {
+    const was = process.env.KIWI_HOME;
+    process.env.KIWI_HOME = mkdtempSync(join(tmpdir(), "kiwi-kits-"));
+    const loose: unknown[] = [];
+    const catcher = (e: unknown) => loose.push(e);
+    process.on("unhandledRejection", catcher);
+    try {
+      const throws = (): Promise<Kit | null> => {
+        throw new Error("spawn ENOENT");
+      };
+      const rejects = async (): Promise<Kit | null> => {
+        throw new Error("mkdtemp EACCES");
+      };
+      expect((await kitsFor([row("agy", "/bin/agy", "3.0.0")], 1_000, throws)).agy).toBeUndefined();
+      expect((await kitsFor([row("agy", "/bin/agy", "3.0.1")], 1_000, rejects)).agy).toBeUndefined();
+      expect((await kitsFor([row("agy", "/bin/agy", "3.0.2")], 1_000, throws, false)).agy).toBeUndefined();
+      expect((await kitsFor([row("agy", "/bin/agy", "3.0.3")], 1_000, rejects, false)).agy).toBeUndefined();
+      await Bun.sleep(20);
+      expect(loose).toEqual([]);
+    } finally {
+      process.off("unhandledRejection", catcher);
+      if (was === undefined) delete process.env.KIWI_HOME;
+      else process.env.KIWI_HOME = was;
+    }
+  });
+
+  test("a binary that won't say its version is asked once, by the file it is, not on every call", async () => {
+    const was = process.env.KIWI_HOME;
+    process.env.KIWI_HOME = mkdtempSync(join(tmpdir(), "kiwi-kits-"));
+    try {
+      const bin = join(process.env.KIWI_HOME, "agy");
+      writeFileSync(bin, "#!/bin/sh\n");
+      let calls = 0;
+      const probe = async () => (calls++, AGY_KIT);
+      for (const at of [1_000, 2_000, 3_000, 4_000]) expect((await kitsFor([row("agy", bin, null)], at, probe)).agy).toEqual(AGY_KIT);
+      expect(calls).toBe(1);
+      writeFileSync(bin, "#!/bin/sh\necho swapped\n");
+      await kitsFor([row("agy", bin, null)], 5_000, probe);
+      expect(calls).toBe(2);
+    } finally {
+      if (was === undefined) delete process.env.KIWI_HOME;
+      else process.env.KIWI_HOME = was;
+    }
+  });
+
+  test("a re-probe that fails keeps serving the last good catalog, and asks again after ten minutes", async () => {
+    const was = process.env.KIWI_HOME;
+    process.env.KIWI_HOME = mkdtempSync(join(tmpdir(), "kiwi-kits-"));
+    try {
+      let answer: Kit | null = AGY_KIT;
+      let calls = 0;
+      const probe = async () => (calls++, answer);
+      const day = 25 * 60 * 60_000;
+      expect((await kitsFor([row("agy", "/bin/agy", "4.0.0")], 1_000, probe)).agy).toEqual(AGY_KIT);
+      answer = null;
+      expect((await kitsFor([row("agy", "/bin/agy", "4.0.0")], 1_000 + day, probe)).agy).toEqual(AGY_KIT);
+      expect((await kitsFor([row("agy", "/bin/agy", "4.0.0")], 1_000 + day + 60_000, probe)).agy).toEqual(AGY_KIT);
+      expect((await kitsFor([row("agy", "/bin/agy", "4.0.0")], 1_000 + day + 60_000, probe, false)).agy).toEqual(AGY_KIT);
+      expect(calls).toBe(2);
+      await kitsFor([row("agy", "/bin/agy", "4.0.0")], 1_000 + day + 11 * 60_000, probe);
+      expect(calls).toBe(3);
+    } finally {
+      if (was === undefined) delete process.env.KIWI_HOME;
+      else process.env.KIWI_HOME = was;
+    }
+  });
+
+  test("spawn reads a binary's version the way the harness list does, so they share one cache entry", () => {
+    const dir = mkdtempSync(join(tmpdir(), "kiwi-ver-"));
+    for (const said of ["agy 1.2.3+build.5", "opencode 0.9.0-dev-20261201", "grok 1.0.62 (1474f9cbdd91) [stable]"]) {
+      const bin = join(dir, "tool");
+      writeFileSync(bin, `#!/bin/sh\necho "${said}"\n`);
+      chmodSync(bin, 0o755);
+      expect(versionOf(bin)).toBe(versionIn(said));
     }
   });
 });

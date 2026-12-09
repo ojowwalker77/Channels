@@ -1,8 +1,8 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import type { HarnessRow } from "@kiwi/core/harnesses.ts";
-import { CLAUDE_KIT, effortChoice, readKit, type Choice, type Kit, type Kits } from "@kiwi/core/kits.ts";
+import { versionIn, type HarnessRow } from "@kiwi/core/harnesses.ts";
+import { CLAUDE_KIT, KIT_PROBED, effortChoice, readKit, type Choice, type Kit, type Kits } from "@kiwi/core/kits.ts";
 import { isSpawnHarness, type SpawnHarness } from "@kiwi/core/spawn-harnesses.ts";
 import { home, writePrivate } from "../config/paths.ts";
 import { bunSpawner } from "./process.ts";
@@ -79,6 +79,7 @@ interface Saved {
   path: string;
   version: string;
   kit: Kit | null;
+  last?: Kit;
 }
 
 const file = () => join(home(), "agents", "kits.json");
@@ -91,8 +92,9 @@ function readSaved(): Saved[] {
       const s = record(x);
       const kit = s.kit === null ? null : readKit(s.kit);
       const version = str(s.version);
+      const last = s.last === undefined ? null : readKit(s.last);
       return (kit || s.kit === null) && version && isSpawnHarness(s.harness) && typeof s.at === "number" && typeof s.path === "string"
-        ? [{ at: s.at, harness: s.harness, path: s.path, version, kit }]
+        ? [{ at: s.at, harness: s.harness, path: s.path, version, kit, ...(last ? { last } : {}) }]
         : [];
     });
   } catch {
@@ -114,11 +116,16 @@ function keep(entry: Saved): void {
   }
 }
 
-const ACP: readonly SpawnHarness[] = ["agy", "opencode"];
-
 const asking = new Map<string, Promise<Kit | null>>();
 
 const fresh = (s: Saved, now: number): boolean => now - s.at < (s.kit ? FRESH_MS : FAILED_MS);
+
+const served = (s: Saved | undefined): Kit | undefined => s?.kit ?? s?.last;
+
+function fileId(path: string): string {
+  const st = statSync(path, { throwIfNoEntry: false });
+  return st ? `file:${st.ino}:${st.mtimeMs}:${st.size}` : "file:none";
+}
 
 export async function kitsFor(rows: readonly HarnessRow[], now = Date.now(), probe: (bin: string) => Promise<Kit | null> = probeAcp, wait = true): Promise<Kits> {
   const kits: Kits = { claude: CLAUDE_KIT };
@@ -127,26 +134,30 @@ export async function kitsFor(rows: readonly HarnessRow[], now = Date.now(), pro
   const saved = readSaved();
   await Promise.all(
     rows.map(async (row) => {
-      if (!isSpawnHarness(row.harness) || !ACP.includes(row.harness) || !row.path) return;
-      const { harness, path, version } = { harness: row.harness, path: row.path, version: row.version };
+      if (!isSpawnHarness(row.harness) || !KIT_PROBED.includes(row.harness) || !row.path) return;
+      const { harness, path } = { harness: row.harness, path: row.path };
+      const version = row.version ?? fileId(path);
       const mine = saved.filter((s) => s.harness === harness && s.path === path);
-      const known = version ? mine.find((s) => s.version === version && fresh(s, now)) : undefined;
+      const known = mine.find((s) => s.version === version && fresh(s, now));
       if (known) {
-        if (known.kit) kits[harness] = known.kit;
+        const kit = served(known);
+        if (kit) kits[harness] = kit;
         return;
       }
+      const last = mine.map(served).find(Boolean);
       const key = `${path}\u0000${version}`;
       const pending =
         asking.get(key) ??
-        probe(path)
+        Promise.resolve()
+          .then(() => probe(path))
+          .catch(() => null)
           .then((kit) => {
-            if (version) keep({ at: now, harness, path, version, kit });
-            return kit;
+            keep({ at: now, harness, path, version, kit, ...(!kit && last ? { last } : {}) });
+            return kit ?? last ?? null;
           })
           .finally(() => asking.delete(key));
       asking.set(key, pending);
-      const stale = mine.find((s) => s.kit)?.kit;
-      const kit = wait ? await pending : stale;
+      const kit = wait ? await pending : last;
       if (kit) kits[harness] = kit;
     }),
   );
@@ -156,7 +167,7 @@ export async function kitsFor(rows: readonly HarnessRow[], now = Date.now(), pro
 export function versionOf(bin: string): string | null {
   try {
     const ran = Bun.spawnSync([bin, "--version"], { stdout: "pipe", stderr: "pipe", timeout: VERSION_MS });
-    return /\d+\.\d+[\w.+-]*/.exec(`${ran.stdout.toString()} ${ran.stderr.toString()}`)?.[0] ?? null;
+    return versionIn(`${ran.stdout.toString()}\n${ran.stderr.toString()}`);
   } catch {
     // A binary that won't say its version: its catalog is asked for fresh each time.
     return null;

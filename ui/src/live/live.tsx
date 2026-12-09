@@ -21,7 +21,7 @@ import { OpenMember, type View } from "~/live/channel"
 import { iconUrl } from "~/live/icon"
 import { hashTarget, messageOfLink } from "~/live/links"
 import { openFromNote } from "~/live/open-message"
-import { harnessChoices } from "~/live/harness-rows"
+import { harnessChoices, waitsForKit } from "~/live/harness-rows"
 import { OpenPending, pendingTitle } from "~/live/pending"
 import { usePrefs } from "~/live/prefs"
 import { useComputer } from "~/live/computer"
@@ -82,6 +82,8 @@ function useTiles(rows: ChannelRow[], muted: readonly string[], home: readonly H
   )
 }
 
+const KIT_AGAIN_MS = 12_000
+
 async function devHarnesses(): Promise<HarnessRow[]> {
   const r = await fetch("/__kiwi/harnesses")
   const rows: unknown = r.ok ? await r.json() : []
@@ -94,17 +96,25 @@ function useHarnesses(): App["harnesses"] {
     const b = bridge()
     if (!b && !import.meta.env.DEV) return
     let live = true
+    let again: ReturnType<typeof setTimeout> | undefined
     const ask = b ? () => b.harnesses() : devHarnesses
-    const load = () =>
+    const load = (retry: boolean) =>
       void ask().then(
-        (r) => live && setRows(r),
+        (r) => {
+          if (!live) return
+          setRows(r)
+          clearTimeout(again)
+          if (retry && waitsForKit(r)) again = setTimeout(() => load(false), KIT_AGAIN_MS)
+        },
         () => {}
       )
-    load()
-    window.addEventListener("focus", load)
+    const onFocus = () => load(true)
+    load(true)
+    window.addEventListener("focus", onFocus)
     return () => {
       live = false
-      window.removeEventListener("focus", load)
+      clearTimeout(again)
+      window.removeEventListener("focus", onFocus)
     }
   }, [])
   return useMemo(() => harnessChoices(rows), [rows])

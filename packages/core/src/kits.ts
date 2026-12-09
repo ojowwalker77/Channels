@@ -1,5 +1,7 @@
 import type { SpawnHarness } from "./spawn-harnesses.ts";
 
+export const KIT_PROBED: readonly SpawnHarness[] = ["agy", "opencode"];
+
 export interface Choice {
   id: string;
   label: string;

@@ -1,6 +1,6 @@
 import { existsSync, realpathSync, statSync } from "node:fs";
 import { delimiter } from "node:path";
-import { KNOWN_HARNESSES, type HarnessRow, type KnownHarness } from "@kiwi/core/harnesses.ts";
+import { KNOWN_HARNESSES, versionIn, type HarnessRow, type KnownHarness } from "@kiwi/core/harnesses.ts";
 import { compareVersions } from "@kiwi/core/versions.ts";
 import { viaOf, wakePath, wakeWords } from "@kiwi/core/wake.ts";
 import { isSpawnHarness } from "@kiwi/core/spawn-harnesses.ts";
@@ -35,10 +35,6 @@ const VERSION_MS = 5_000;
 const BARE_VERSION = /^v?\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?$/;
 
 const said = new Map<string, Promise<string | null>>();
-
-export function versionIn(text: string): string | null {
-  return /\d+\.\d+(?:\.\d+)?(?:-[0-9A-Za-z.]+)?/.exec(text)?.[0] ?? null;
-}
 
 async function runVersion(path: string, PATH: string): Promise<string | null> {
   let timer: ReturnType<typeof setTimeout> | null = null;

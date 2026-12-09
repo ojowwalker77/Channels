@@ -1,5 +1,5 @@
 import type { HarnessRow, KnownHarness } from "@kiwi/core/harnesses.ts"
-import type { Kit } from "@kiwi/core/kits.ts"
+import { KIT_PROBED, type Kit } from "@kiwi/core/kits.ts"
 import { SPAWN_HARNESSES, type SpawnHarness } from "@kiwi/core/spawn-harnesses.ts"
 import { harnessName } from "@kiwi/app/harness.ts"
 import { harnessOf } from "~/live/map"
@@ -29,6 +29,10 @@ export function spawnChoices(harnesses: App["harnesses"]): { id: SpawnHarness; i
     const h = harnesses.find((x) => x.id === id)
     return { id, installed: h?.installed ?? !harnesses.length, ...(h?.kit ? { kit: h.kit } : {}) }
   })
+}
+
+export function waitsForKit(rows: readonly HarnessRow[]): boolean {
+  return rows.some((r) => !!r.path && !r.kit && (KIT_PROBED as readonly string[]).includes(r.harness))
 }
 
 export function kitOf(harnesses: App["harnesses"], id: SpawnHarness): Kit | undefined {
