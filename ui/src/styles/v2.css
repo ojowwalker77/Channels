@@ -1448,3 +1448,27 @@
 .v2-new-foot.is-end {
   justify-content: flex-end;
 }
+
+.v2-specs-menu {
+  width: 360px;
+}
+
+.v2-spec-marks {
+  display: inline-flex;
+  flex: none;
+  gap: 4px;
+  color: var(--p-desc);
+}
+
+.v2-spec-mark {
+  width: 14px;
+  height: 14px;
+  fill: currentColor;
+}
+
+.v2-spec-room {
+  position: absolute;
+  inset: 0;
+  overflow: auto;
+  padding: 72px 24px 24px;
+}

@@ -16,6 +16,7 @@ import { wordsPlain } from "~/words"
 import { t } from "~/i18n/i18n"
 import { AgentsMenu, agentsOf } from "~/v2/agents"
 import { NoCoordinator } from "~/v2/new-project"
+import { SpecRoom, SpecsSection, specsWaiting } from "~/v2/specs"
 import { coordinatorOf, mainChatKeeps, projectCards, stateOf, threadsOf, type ProjectCard, type ThreadState } from "~/v2/parts"
 
 const SettingsSheet = later(() => import("~/v2/settings").then((m) => m.SettingsSheet))
@@ -38,10 +39,11 @@ export function V2Shell() {
   const { app, nav } = useApp()
   const channel = app.channel
   const thread = channel && nav.where.kind === "task" ? channel.tasks.find((k) => k.id === (nav.where as { task: number }).task) : undefined
+  const spec = channel && nav.tab === "specs" && nav.spec !== undefined ? channel.specs?.find((s) => s.ask === nav.spec) : undefined
   return (
     <div className="v2">
-      <Boundary resetKey={`${channel?.code ?? "home"}\n${thread?.id ?? ""}`}>
-        {!channel ? <Home /> : thread ? <ThreadView channel={channel} task={thread} /> : <ProjectView channel={channel} />}
+      <Boundary resetKey={`${channel?.code ?? "home"}\n${thread?.id ?? ""}\n${spec?.ask ?? ""}`}>
+        {!channel ? <Home /> : spec ? <SpecRoom channel={channel} spec={spec} /> : thread ? <ThreadView channel={channel} task={thread} /> : <ProjectView channel={channel} />}
       </Boundary>
       <TopLeft channel={channel} task={thread} />
       {channel && <TopRight channel={channel} task={thread} />}
@@ -194,7 +196,7 @@ function BottomLeft() {
 }
 
 function TopRight({ channel, task }: { channel: Channel; task: Task | undefined }) {
-  const [menu, setMenu] = useState<"threads" | "agents" | null>(null)
+  const [menu, setMenu] = useState<"threads" | "agents" | "specs" | null>(null)
   const open = menu === "threads"
   const root = useRef<HTMLDivElement>(null)
   useDismiss(menu !== null, () => setMenu(null), root)
@@ -202,10 +204,24 @@ function TopRight({ channel, task }: { channel: Channel; task: Task | undefined 
   const working = agents.filter((p) => p.presence === "online" && p.activity).length
   const { open: list } = threadsOf(channel)
   const needs = list.filter((k) => stateOf(k) === "needs").length
+  const specs = specsWaiting(channel)
   return (
     <div className="v2-top-right" ref={root}>
       {task && <Steps task={task} />}
       <div className="v2-pill">
+        <button
+          type="button"
+          className={cx("v2-glyph-btn", "is-wide", menu === "specs" && "is-active")}
+          aria-expanded={menu === "specs"}
+          aria-label={t("v2.specs")}
+          title={t("v2.specs")}
+          onClick={() => setMenu(menu === "specs" ? null : "specs")}
+        >
+          <Icon name="spec" size={17} />
+          <span className="v2-pill-label num">{specs.open}</span>
+          {specs.needs > 0 && <span className="v2-indicator is-needs" />}
+        </button>
+        <span className="v2-bar-divider" />
         <button type="button" className={cx("v2-glyph-btn", "is-wide", open && "is-active")} aria-expanded={open} title={t("v2.threads")} onClick={() => setMenu(open ? null : "threads")}>
           <Icon name="thread" size={17} />
           <span className="v2-pill-label num">{list.length}</span>
@@ -228,6 +244,13 @@ function TopRight({ channel, task }: { channel: Channel; task: Task | undefined 
       </div>
       {open && <ThreadMenu channel={channel} here={task?.id} onPick={() => setMenu(null)} />}
       {menu === "agents" && <AgentsMenu channel={channel} />}
+      {menu === "specs" && (
+        <div className="v2-popup v2-specs-menu">
+          <div className="v2-menu-scroll">
+            <SpecsSection channel={channel} onPick={() => setMenu(null)} />
+          </div>
+        </div>
+      )}
     </div>
   )
 }
