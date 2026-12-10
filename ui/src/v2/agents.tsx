@@ -3,23 +3,29 @@ import { harnessName } from "@kiwi/app/harness.ts"
 import { endedKey, endedNow } from "@kiwi/core/finished.ts"
 import { cleanNeeds, fits } from "@kiwi/core/needs.ts"
 import { NO_AREA, suggest, type Rewire, type Score } from "@kiwi/core/outcomes.ts"
-import { readRolePref, ROLE_FACT, ROLE_NAMES, rolePrefText, rolesOf, type RolePref } from "@kiwi/core/roles.ts"
+import { ROLE_FACT, ROLE_NAMES, rolePrefText, rolesOf } from "@kiwi/core/roles.ts"
 import type { SpawnHarness } from "@kiwi/core/spawn-harnesses.ts"
 
-import { liveOf } from "~/doing"
+import { taskId } from "@kiwi/core/state.ts"
+
+import { unarmedAlert } from "@kiwi/core/protocol.ts"
+import { liveOf, unsureOf } from "~/doing"
 import { cx } from "~/kit/bits"
 import { HarnessLogo } from "~/kit/harness-logo"
+import { Title } from "~/kit/title"
 import { Pick } from "~/v2/pick"
-import { kitOf, spawnChoices } from "~/live/harness-rows"
-import { ModelPick } from "~/v2/model-pick"
-import type { Channel, Person } from "~/model"
-import { useApp } from "~/nav"
-import { shown } from "~/names"
+import { spawnChoices } from "~/live/harness-rows"
+import type { Channel, Person, Task } from "~/model"
+import { showMenu } from "~/kit/menu-open"
+import { useNow } from "~/kit/time"
+import { sameWhere, useAct, useApp, useGo, useNav } from "~/nav"
+import { seatRoot, shown } from "~/names"
+import { personGo } from "~/person-go"
 import { t } from "~/i18n/i18n"
 
-type RoleName = (typeof ROLE_NAMES)[number]
+export type RoleName = (typeof ROLE_NAMES)[number]
 
-const ROLE_WORDS: Record<RoleName, () => string> = {
+export const ROLE_WORDS: Record<RoleName, () => string> = {
   default: () => t("v2.role.default"),
   coder: () => t("v2.role.coder"),
   reviewer: () => t("v2.role.reviewer"),
@@ -28,7 +34,7 @@ const ROLE_WORDS: Record<RoleName, () => string> = {
   tester: () => t("v2.role.tester"),
 }
 
-function agentsOf(channel: Pick<Channel, "people" | "lead">): Person[] {
+export function agentsOf(channel: Pick<Channel, "people" | "lead">): Person[] {
   return channel.people.filter((p) => p.kind === "agent").sort((a, b) => Number(b.name === channel.lead) - Number(a.name === channel.lead) || a.name.localeCompare(b.name))
 }
 
@@ -74,51 +80,108 @@ function SwitchHarness({ person, onSwitch }: { person: Person; onSwitch: (harnes
   )
 }
 
-function AgentRow({ person, lead, ended, onStop, onSwitch }: { person: Person; lead: boolean; ended?: string | null; onStop?: () => void; onSwitch?: (harness: SpawnHarness) => void }) {
+function healthOf(person: Person, now = Date.now()): { short: string; long: string; loud: boolean } | null {
+  if (person.kind !== "agent" || person.presence === "offline") return null
+  const unarmed = unarmedAlert(person.unarmed, now)
+  if (unarmed) return { short: t("shell.sidebar.unarmed.short"), long: t("shell.sidebar.unarmed", { why: unarmed }), loud: true }
+  if (person.deaf) return { short: t("doing.deaf.short"), long: t("doing.deaf"), loud: true }
+  if (unsureOf(person)) return { short: t("doing.unknown"), long: t("doing.unknown"), loud: false }
+  return null
+}
+
+function AgentRow({
+  channel,
+  person,
+  lead,
+  ended,
+  on,
+  onStop,
+  onSwitch,
+}: {
+  channel: Channel
+  person: Person
+  lead: boolean
+  ended?: string | null
+  on?: Task | undefined
+  onStop?: () => void
+  onSwitch?: (harness: SpawnHarness) => void
+}) {
+  const go = useGo()
+  const nav = useNav()
+  const { actions } = useAct()
+  const now = useNow(person.unarmed ? UNARMED_TICK_MS : null)
   const limit = limitOf(person, ended)
-  const live = ended || limit ? undefined : liveOf(person)
+  const health = ended || limit ? null : healthOf(person, now)
+  const live = ended || limit || health?.loud ? undefined : liveOf(person)
   const working = !!live?.busy
   const off = !!ended || person.presence === "offline"
   const meta = ended
     ? t("v2.agents.ended", { why: ended })
     : limit
       ? t("v2.agents.limit")
-      : live
-        ? live.text
-        : off
-          ? [t("v2.agents.off"), person.harness ? harnessName(person.harness) : undefined, person.model].filter(Boolean).join(" · ")
-          : [lead ? (shown(person) === t("v2.agents.coordinator") ? undefined : t("v2.agents.coordinator")) : person.role, person.harness ? harnessName(person.harness) : undefined, person.model]
-              .filter(Boolean)
-              .join(" · ")
+      : health
+        ? health.short
+        : live
+          ? live.text
+          : off
+            ? t("v2.agents.off")
+            : ((lead ? t("v2.agents.coordinator") : person.role) ?? person.model ?? (person.harness ? harnessName(person.harness) : undefined))
   const detail = [
+    health?.long,
     [person.harness ? harnessName(person.harness) : undefined, person.model].filter(Boolean).join(" · "),
-    person.machine,
+    [person.machine, machineLine(person)].filter(Boolean).join(" · "),
     person.specs,
-    person.tools?.length ? person.tools.join(", ") : undefined,
   ]
     .filter(Boolean)
     .join("\n")
-  const kit = machineLine(person)
+  const target = personGo(channel, person.name)
+  const where = target.to === "where" ? target.where : null
+  const current = !!where && nav.tab === "chat" && sameWhere(nav.where, where)
+  const unread = channel.directs.find((d) => d.with === seatRoot(channel, person.name))?.unread ?? 0
   return (
-    <div className="v2-rail-row is-static v2-agent-row" title={detail || undefined}>
-      <span className={cx("v2-rail-logo", working && "is-working", off && "is-off")}>
-        <HarnessLogo harness={person.harness} size={14} />
-      </span>
-      <span className="v2-rail-text">
-        <span className="v2-rail-name">{shown(person)}</span>
-        {meta && <span className={cx("v2-rail-meta", working && "is-live", limit && "is-needs")}>{meta}</span>}
-        {limit && (
+    <div className={cx("v2-rail-row v2-agent-row", current && "is-current")}>
+      <button
+        type="button"
+        className="v2-agent-open"
+        title={detail || undefined}
+        aria-current={current ? "page" : undefined}
+        onClick={() => go(target)}
+        onContextMenu={(e) =>
+          showMenu(e, shown(person), (x) => [
+            unread > 0 && where ? [{ label: t("shell.sidebar.mark.read"), run: () => actions.markRead(channel.code, where) }] : [],
+            x.personItems({ channel, go }, person),
+          ])
+        }
+      >
+        <span className={cx("v2-rail-logo", working && "is-working", off && "is-off")}>
+          <HarnessLogo harness={person.harness} size={14} />
+        </span>
+        <span className="v2-rail-text">
+          <span className="v2-rail-name">{shown(person)}</span>
+          {on && !ended && !limit && !health ? (
+            <span className={cx("v2-rail-meta", working && "is-live")} title={live?.text}>
+              {taskId(on.id)} <Title value={on.title} bare />
+            </span>
+          ) : (
+            meta && <span className={cx("v2-rail-meta", working && "is-live", (limit || health?.loud) && "is-needs")}>{meta}</span>
+          )}
+        </span>
+        {unread > 0 && <span className="v2-rail-count num is-needs">{unread}</span>}
+      </button>
+      {onStop && !off && <StopAgent name={shown(person)} onStop={onStop} />}
+      {limit && (
+        <div className="v2-agent-more">
           <span className="v2-agent-limit" title={limit}>
             {limit}
           </span>
-        )}
-        {limit && onSwitch && <SwitchHarness person={person} onSwitch={onSwitch} />}
-        {kit && <span className="v2-rail-kit">{kit}</span>}
-      </span>
-      {onStop && !off && <StopAgent name={shown(person)} onStop={onStop} />}
+          {onSwitch && <SwitchHarness person={person} onSwitch={onSwitch} />}
+        </div>
+      )}
     </div>
   )
 }
+
+const UNARMED_TICK_MS = 30_000
 
 export function endedWhy(channel: Pick<Channel, "facts" | "turns">, name: string): string | null {
   const fact = channel.facts?.find((f) => f.key === endedKey(name))
@@ -135,60 +198,20 @@ export function AgentList({ channel }: { channel: Channel }) {
   const agents = shownAgents(channel)
   if (agents.length === 0) return <p className="v2-rail-empty">{t("v2.agents.none")}</p>
   const ended = new Map(agents.map((p) => [p.name, endedWhy(channel, p.name)]))
+  const doing = (name: string) => channel.tasks.find((k) => k.owner === name && k.status === "doing")
   return (
     <div className="v2-rail-list">
       {agents.map((p) => (
         <AgentRow
           key={p.name}
+          channel={channel}
           person={p}
           lead={p.name === channel.lead}
           ended={ended.get(p.name) ?? null}
+          on={doing(p.name)}
           {...(channel.youOwn ? { onStop: () => app.actions.stopAgent(channel.code, p.name), onSwitch: (h: SpawnHarness) => app.actions.switchAgent(channel.code, p.name, h) } : {})}
         />
       ))}
-    </div>
-  )
-}
-
-function RoleRow({ channel, role }: { channel: Channel; role: RoleName }) {
-  const { app } = useApp()
-  const key = `${ROLE_FACT}${role}`
-  const pref = readRolePref(channel.facts?.find((f) => f.key === key)?.value ?? "")
-  const who = ROLE_WORDS[role]()
-  const save = (next: RolePref | null) => {
-    if (!next) return pref && app.actions.clearFact(channel.code, key)
-    const text = rolePrefText(next)
-    if (!pref || text !== rolePrefText(pref)) app.actions.setFact(channel.code, key, text)
-  }
-  return (
-    <div className="v2-role-row">
-      <span className="v2-role-name">{who}</span>
-      <Pick
-        label={t("v2.agents.harness", { role: who })}
-        value={pref?.harness ?? ""}
-        options={[
-          { id: "", label: role === "default" ? "Claude Code" : t("v2.agents.same"), ...(role === "default" ? { icon: <HarnessLogo harness="claude" size={12} /> } : {}) },
-          ...spawnChoices(app.harnesses).map(({ id, installed }) => ({
-            id,
-            label: harnessName(id),
-            icon: <HarnessLogo harness={id} size={12} />,
-            disabled: !installed && pref?.harness !== id,
-            ...(installed ? {} : { note: t("v2.agents.missing", { harness: harnessName(id) }) }),
-          })),
-        ]}
-        onChange={(id) => save(id ? { harness: id as SpawnHarness } : null)}
-      />
-      {pref && (
-        <ModelPick
-          kit={kitOf(app.harnesses, pref.harness)}
-          who={who}
-          chosen={{ ...(pref.model ? { model: pref.model } : {}), ...(pref.effort ? { effort: pref.effort } : {}) }}
-          onChange={(c) => save({ harness: pref.harness, ...(c.model ? { model: c.model } : {}), ...(c.effort ? { effort: c.effort } : {}), ...(pref.needs ? { needs: pref.needs } : {}) })}
-        />
-      )}
-      {pref && <NeedsField key={(pref.needs ?? []).join(",")} who={who} needs={pref.needs ?? []} onChange={(needs) => save({ ...pref, needs })} />}
-      {pref?.needs?.length ? <Gate needs={pref.needs} agents={agentsOf(channel)} /> : null}
-      <ScoreLine scores={channel.scores ?? []} harness={pref?.harness ?? (role === "default" ? "claude" : null)} />
     </div>
   )
 }
@@ -206,7 +229,7 @@ export function scoreLine(scores: readonly Score[], harness: string): string {
     .join(" · ")
 }
 
-function ScoreLine({ scores, harness }: { scores: readonly Score[]; harness: string | null }) {
+export function ScoreLine({ scores, harness }: { scores: readonly Score[]; harness: string | null }) {
   const line = harness ? scoreLine(scores, harness) : ""
   if (!line) return null
   return (
@@ -216,7 +239,7 @@ function ScoreLine({ scores, harness }: { scores: readonly Score[]; harness: str
   )
 }
 
-function Rewires({ channel }: { channel: Channel }) {
+export function Rewires({ channel }: { channel: Channel }) {
   const { app } = useApp()
   const roles = rolesOf(new Map((channel.facts ?? []).map((f) => [f.key, { value: f.value }])))
   const found = suggest(channel.scores ?? [], roles).filter((r): r is Rewire & { role: RoleName } => (ROLE_NAMES as readonly string[]).includes(r.role))
@@ -254,7 +277,7 @@ function Rewires({ channel }: { channel: Channel }) {
   )
 }
 
-function NeedsField({ who, needs, onChange }: { who: string; needs: readonly string[]; onChange: (needs: string[]) => void }) {
+export function NeedsField({ who, needs, onChange }: { who: string; needs: readonly string[]; onChange: (needs: string[]) => void }) {
   const [text, setText] = useState(needs.join(", "))
   const commit = () => {
     const next = cleanNeeds(text)
@@ -289,42 +312,11 @@ function missingAcross(needs: readonly string[], agents: readonly Pick<Person, "
   }, cleanNeeds(needs))
 }
 
-function Gate({ needs, agents }: { needs: readonly string[]; agents: readonly Person[] }) {
+export function Gate({ needs, agents }: { needs: readonly string[]; agents: readonly Person[] }) {
   const { fit, missing } = gateOf(needs, agents)
   return (
     <p className={cx("v2-role-gate", !fit.length && "is-shut")} title={fit.length ? fit.join(", ") : undefined}>
       {fit.length ? t("v2.agents.gate.open", { needs: needs.join(", "), fit: fit.length, all: agents.length }) : t("v2.agents.gate.shut", { missing: missing.join(", ") })}
     </p>
-  )
-}
-
-export function RoutingPanel({ channel }: { channel: Channel }) {
-  const { app } = useApp()
-  const leadOnly = !!channel.mainLeadOnly
-  return (
-    <div className="v2-routing">
-      <p className="v2-rail-empty">{t("v2.agents.roles.note")}</p>
-      <Rewires channel={channel} />
-      <div className="v2-role-list">
-        {ROLE_NAMES.map((role) => (
-          <RoleRow key={`${channel.code}:${role}`} channel={channel} role={role} />
-        ))}
-      </div>
-      <button
-        type="button"
-        className="v2-rail-row is-switch"
-        role="switch"
-        aria-checked={leadOnly}
-        disabled={!channel.youOwn}
-        title={channel.youOwn ? undefined : t("v2.agents.owner.only")}
-        onClick={() => app.actions.setMainLeadOnly(channel.code, !leadOnly)}
-      >
-        <span className="v2-rail-text">
-          <span className="v2-rail-name">{t("v2.agents.main.lead")}</span>
-          <span className="v2-rail-meta">{t(leadOnly ? "v2.agents.main.lead.on" : "v2.agents.main.lead.off")}</span>
-        </span>
-        <span className={cx("v2-switch", leadOnly && "is-on")} />
-      </button>
-    </div>
   )
 }

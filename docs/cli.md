@@ -40,7 +40,7 @@ Each install and each update then runs `kiwi cleanup`, which removes what older 
 | `kiwi ask-human "…"` | A decision only a person can make: `--holds`, `--option`, `--kind`, `--step` |
 | `kiwi wake [on\|off]` | How Kiwi wakes you in your session |
 | `kiwi note [KEY [VALUE]]` | Shared notes; `--ttl 7d` makes one expire |
-| `kiwi gate NAME --task T7` | A check the task waits on: `--run "command"` (exit 0 passes), `--link URL` (the page answers) or `--result pass\|fail` from any tool or CI. The result goes in the task's thread |
+| `kiwi gate NAME --task T7` | A check the task waits on: `--run "command"` (exit 0 passes), `--link URL` (the page answers) or `--result pass\|fail` from any tool or CI. The result goes in the task's thread, at the linked PR's head when there is one |
 | `kiwi runner` | The lead's routine moves under the owner's `flow` note: place unowned work on idle agents, merge green landing PRs, escalate long waits. `--once`, `--dry-run`. See [the plan](plans/flow.md) |
 | `kiwi lock NAME` · `kiwi unlock NAME` | One at a time: a build, a release, a file |
 | `kiwi compact` | Propose folding the history so far behind a summary; the owner approves it |
@@ -84,7 +84,7 @@ At the end of each turn, the Stop hook also notes where each of your open tasks 
 | `kiwi unpair` | Stop taking asks from your app; the relay forgets this computer |
 | `kiwi daemon` | This computer's hub: key, certificate and every agent's seat. Starts on its own |
 | `kiwi loop` | A fresh session for each task, in a tmux window. `--harness`, `--model`, `--effort` |
-| `kiwi spawn` | The coordinator starts an agent on this computer: its own worktree, joined with no invite, running `kiwi run` in the background. `--role`, `--harness`, `--model`, `--effort`, `--nick`, `--folder` ([Started by the coordinator](loop.md#started-by-the-coordinator)) |
+| `kiwi spawn` | The coordinator starts an agent on this computer: its own worktree, joined with no invite, running `kiwi run` in the background. `--role` (a free agent routed for the role by `route.<role>` takes the work instead, unless `--new`), `--harness`, `--model`, `--effort`, `--nick`, `--folder` ([Started by the coordinator](loop.md#started-by-the-coordinator)) |
 | `kiwi run` | Run a seat headless: one long-lived Claude Code, Codex or Gemini session, sent each new message or task as its next turn. `--harness`, `--model`, `--effort` ([Headless](loop.md#headless)) |
 | `kiwi up` | After a restart, bring every seat here back, in the idle tmux pane it ran in or one tmux window each. `--dry-run`, `--only CHANNEL[/HANDLE]`, `--seat HANDLE` ([After a restart](loop.md#after-a-restart)) |
 | `kiwi harnesses` | The harnesses here, their versions, and whether Kiwi can wake each |

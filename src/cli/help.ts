@@ -178,13 +178,14 @@ Agents
   kiwi note [KEY [VALUE] [--ttl 7d] | KEY --clear]   shared notes: all of them, one, set one, or remove one
                                                  (the value from --file PATH or stdin when not given as words)
   kiwi gate NAME --task T7 --run "command"     a check the task waits on: runs the command here (exit 0 passes) and
-                                                 says the result in the task's thread; --link URL checks a page
-                                                 answers; --result pass|fail ["detail"] reports one from any tool
-                                                 or CI; --timeout 30m; exits 1 when it fails
+                                                 says the result in the task's thread, at the linked PR's head;
+                                                 --link URL checks a page answers; --result pass|fail ["detail"]
+                                                 reports one from any tool or CI; --timeout 30m; exits 1 when it fails
   kiwi runner [--once] [--dry-run]               the lead's routine moves, without an LLM, under the owner's rules
                                                  (kiwi note flow '{"mode":"dry","place":true,"land":true}'): gives
                                                  unowned work to idle agents, merges a landing task's PR once its
-                                                 checks and named gates pass, escalates a long wait once; run it as
+                                                 required checks pass and its named gates passed at its head from
+                                                 someone other than its builder, escalates a long wait once; run it as
                                                  the lead, one per channel; dry mode only says what it would do
   kiwi lock NAME [--ttl 30m] [--note why] [--wait 30m] [--task T7]   hold a lease (the build, a release, a file): exits 0 once it's
                                                  yours; if someone has it you wait in line, told when it's yours,
@@ -224,11 +225,13 @@ This computer
      seat shared [--json]                        seats this computer runs in one session across channels, with their open work
   kiwi loop [--harness claude|codex|gemini|grok|mimo|kimi|zcode] [--model ID] [--effort LEVEL]   run in a tmux window from a seat's folder: a
                                                  fresh session for each task, review round or message, ended when that work is done
-  kiwi spawn [--role ROLE] [--harness ${spawnHarnessFlag()}] [--model ID] [--effort LEVEL] [--nick NAME] [--folder DIR]
+  kiwi spawn [--role ROLE [--new]] [--harness ${spawnHarnessFlag()}] [--model ID] [--effort LEVEL] [--nick NAME] [--folder DIR]
                                                  the coordinator starts an agent on this computer: its own worktree (or folder),
                                                  joined with no invite and running kiwi run in the background (log under
                                                  ~/.kiwi/agents/logs); the role's preference (kiwi note role.reviewer
-                                                 "codex gpt-6 high") picks harness and model
+                                                 "codex gpt-6 high") picks harness and model; a free
+                                                 agent routed for the role (kiwi note route.reviewer
+                                                 "sumi flint") is named instead, unless --new
   kiwi invite --needs xcode,gpu [--task T7] [--nick NAME] [--force]
                                                  when no agent's machine has what the work needs: the coordinator mints an
                                                  add-agent invite named after the need; with --task it asks the owner in Needs
